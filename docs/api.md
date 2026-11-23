@@ -694,7 +694,8 @@ Represents individual biological records, including the exact recorded taxon and
 - Item: `GET /api/v1/occurrences/{unique_key}`
 - Fields: `unique_key`, `taxon_identifier`, `from_date`, `to_date`, `grid_ref`, `grid_ref_2km`,
   `locality`, `recorded_by`, `identified_by`, `identification_verification_status`, `sex`,
-  `life_stage`, `organism_quantity`, `higher_geography_identifier`.
+  `life_stage`, `organism_quantity`, `higher_geography_identifier`, `data_provider_uid`,
+  `data_provider_name`, `data_resource_uid`, `data_resource_name`, `license`.
 - Direct includes: `data-source`, `geographic-region`, `grid-square-stats`, `taxon`, `taxon-name`.
 - Includes requiring `taxon`: `taxon-media`, `taxon-rank`, `taxon-group`, `parent-taxon`,
   `parent-taxa`, `taxon-attributes`.
@@ -703,6 +704,21 @@ Represents individual biological records, including the exact recorded taxon and
 `higher_geography_identifier` is a semicolon-separated string of linked region identifiers, or
 null if none exist. Use `include=geographic-region` for structured region objects. Its filter
 checks region membership even without that include.
+
+Attribution fields are nullable and describe the latest NBN Atlas copy, independently of
+`data_source`. The provider and resource are linked independently on each occurrence.
+Provider and resource names are the latest known labels for those identities. `license` is the
+licence supplied by Atlas for that occurrence, not a licence for fields supplied by iRecord.
+
+- `GET /api/v1/occurrences/data-providers` returns one row per known matching provider UID,
+  with `data_provider_uid` and `data_provider_name`.
+- `GET /api/v1/occurrences/data-resources` returns one row per matching resource/provider pair,
+  with both UIDs and both names. A resource UID can appear more than once. An unknown provider
+  has null provider fields.
+
+Both use the same occurrence filters, visibility rules and filter-related `include` values as the
+occurrence list. `limit`, `offset` and `meta.total` describe the groups, not occurrences. Groups
+are ordered by provider UID or by resource UID then provider UID; occurrence `sort` is ignored.
 
 Use `include=taxon-name` for the supplied name and `include=taxon` for the accepted taxon concept.
 Use `include=grid-square-stats` for square coordinates when mapping records.

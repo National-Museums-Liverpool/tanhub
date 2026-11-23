@@ -93,6 +93,8 @@ class Exports extends BaseController
             return redirect()->to(site_url('exports/' . $job['uuid']))->with('startExport', $job['uuid']);
         } catch (InvalidArgumentException $exception) {
             return redirect()->back()->with('error', $exception->getMessage());
+        } catch (ExportBusyException $exception) {
+            return redirect()->back()->with('error', $exception->getMessage());
         } catch (Throwable $exception) {
             log_message('error', 'Export creation failed: {error}', ['error' => $exception->getMessage()]);
             return redirect()->back()->with('error', 'The export could not be created. Check deployment limits and server logs.');

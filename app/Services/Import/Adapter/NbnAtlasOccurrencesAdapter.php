@@ -115,6 +115,9 @@ class NbnAtlasOccurrencesAdapter implements OccurrenceSourceAdapterInterface
     private function buildQuery(?string $checkpoint, int $limit): array
     {
         $query = (array) ($this->config['query'] ?? []);
+        if (isset($query['fl']) && is_string($query['fl']) && trim($query['fl']) !== '') {
+            $query['fl'] .= ',dataProviderUid,dataProviderName,dataResourceUid,dataResourceName,license';
+        }
         $query['q'] = trim((string) ($query['q'] ?? '*:*'));
         $query['pageSize'] = max(1, $limit);
         $query['sort'] = 'occurrenceID';
@@ -360,6 +363,10 @@ class NbnAtlasOccurrencesAdapter implements OccurrenceSourceAdapterInterface
             'occurrence_id' => trim((string) ($record['occurrenceID'] ?? '')),
             'source_name' => (string) ($record['dataResourceName'] ?? $record['source_name'] ?? 'NBN Atlas'),
             'data_provider_name' => (string) ($record['dataProviderName'] ?? $record['data_provider_name'] ?? ''),
+            'data_provider_uid' => $record['dataProviderUid'] ?? null,
+            'data_resource_uid' => $record['dataResourceUid'] ?? null,
+            'data_resource_name' => $record['dataResourceName'] ?? null,
+            'license' => $record['license'] ?? null,
             'scientific_name_identifier' => $taxonConceptId,
             'given_name_identifier' => $taxonConceptId,
             'from_date' => $record['from_date'] ?? $fromDate,

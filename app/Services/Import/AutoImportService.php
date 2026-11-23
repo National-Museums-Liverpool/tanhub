@@ -455,6 +455,7 @@ class AutoImportService
      * @param array<string,mixed>|null  $selectedTask Previously selected task metadata
      *                                                (as returned by {@see self::select()});
      *                                                when null, a task is selected internally.
+     * @param float|null $occurrencePageDeadline Monotonic deadline in seconds for UI occurrence paging.
      *
      * @return array<string, mixed> Result with `task` (the selected task metadata)
      *                              and `result` (the orchestrator/runner's result array,
@@ -465,7 +466,13 @@ class AutoImportService
      *
      * @throws RuntimeException When the selected task's `kind` is not runnable.
      */
-    public function run(int $limit, int $pageSize, bool $dryRun = false, ?array $selectedTask = null): array
+    public function run(
+        int $limit,
+        int $pageSize,
+        bool $dryRun = false,
+        ?array $selectedTask = null,
+        ?float $occurrencePageDeadline = null,
+    ): array
     {
         $task = $selectedTask ?? $this->select();
         $config = config(ImportConfig::class);
@@ -475,12 +482,14 @@ class AutoImportService
         if (isset($task['queue_id'])) {
             $result = service('importTaskQueueService')->run(
                 $task,
-                fn (callable $onRunCreated): array => $this->execute($task, $limit, $pageSize, $dryRun, $onRunCreated),
+                fn (callable $onRunCreated): array => $this->execute(
+                    $task, $limit, $pageSize, $dryRun, $onRunCreated, $occurrencePageDeadline,
+                ),
                 $dryRun,
             );
         } else {
             service('importTaskQueueService')->assertRunnable($task['source_key']);
-            $result = $this->execute($task, $limit, $pageSize, $dryRun);
+            $result = $this->execute($task, $limit, $pageSize, $dryRun, null, $occurrencePageDeadline);
         }
 
         return ['task' => $task, 'result' => $result];
@@ -494,14 +503,24 @@ class AutoImportService
      * @param int $pageSize Occurrence page size.
      * @param bool $dryRun Whether data writes are disabled.
      * @param callable(int): void|null $onRunCreated Run linkage callback.
+     * @param float|null $occurrencePageDeadline Monotonic deadline in seconds for UI occurrence paging.
      * @return array<string, mixed> Batch result.
      */
-    private function execute(array $task, int $limit, int $pageSize, bool $dryRun, ?callable $onRunCreated = null): array
+    private function execute(
+        array $task,
+        int $limit,
+        int $pageSize,
+        bool $dryRun,
+        ?callable $onRunCreated = null,
+        ?float $occurrencePageDeadline = null,
+    ): array
     {
         if ($task['kind'] === 'entity') {
             $result = service('importOrchestrator')->run('indicia', $task['entity'], $limit, $dryRun, null, $onRunCreated);
         } elseif ($task['kind'] === 'occurrence') {
-            $result = service('occurrenceImportOrchestrator')->run($task['source'], $limit, $pageSize, $dryRun, null, $onRunCreated);
+            $result = service('occurrenceImportOrchestrator')->run(
+                $task['source'], $limit, $pageSize, $dryRun, null, $onRunCreated, $occurrencePageDeadline,
+            );
         } elseif ($task['kind'] === 'derived') {
             $runner = $this->derivedImportRunner ?? service('derivedImportRunner');
             $result = $runner->run($task['source_key'], $task['service'], $dryRun, $onRunCreated);

@@ -8,8 +8,14 @@ Apply edited form values with Search first: download confirmation uses the displ
 
 Choose a grid-equivalent template, detailed taxa/occurrences, or taxa with stored all-date
 statistics.
-Detailed occurrences include raw dates, identifiers, recorder/identifier, locality, coordinates
-and moderation context. Stored statistics use the independent **Statistics scope** selection;
+Detailed occurrences include raw dates, identifiers, recorder/identifier, locality, coordinates,
+moderation context and the provider, resource and occurrence licence reported by NBN Atlas.
+From the occurrences list you can also choose **Data providers** or **Data resources and
+providers**. These list distinct provider UIDs or resource/provider pairs across all matching
+occurrences, in UID order rather than the grid sort. An Atlas resource with no known provider is
+included in the resource CSV with blank provider columns.
+
+Stored statistics use the independent **Statistics scope** selection;
 year/source filters select qualifying taxa but do not recalculate the stored statistics.
 Statistics headings use short names such as **Occurrences count** and **Stats available**.
 The shared statistics scope appears in export metadata rather than repeating in every CSV row.

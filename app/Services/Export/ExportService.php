@@ -2,6 +2,7 @@
 
 namespace App\Services\Export;
 
+use App\Services\NbnAttribution;
 use App\Models\ExportJobModel;
 use App\Services\Search\SearchCriteria;
 use App\Services\Search\TaxonSearchService;
@@ -127,6 +128,7 @@ final class ExportService
             }
             $this->checkFileBudget(0);
             $taxa = $resource === 'taxa';
+            $grouped = in_array($template, ['data-providers', 'data-resources'], true);
             $search = new TaxonSearchService($this->db);
             $criteria = $search->criteria($input, $taxa);
             $ordering = $search->ordering($input, $taxa);
@@ -134,17 +136,21 @@ final class ExportService
             if ($errors !== []) {
                 throw new InvalidArgumentException(implode(' ', $errors));
             }
-            $this->checkCollation($ordering['column']);
+            if ($grouped) {
+                $ordering['direction'] = 'asc';
+            } else {
+                $this->checkCollation($ordering['column']);
+            }
             $classifications = $this->classificationContract($search);
             $columns = ExportTemplate::columns($taxa, $template, $classifications);
             $contract = ['version' => ExportTemplate::VERSION, 'template' => $template,
                 'filters' => $criteria->values, 'ordering' => $ordering,
                 'classifications' => $classifications, 'columns' => $columns,
-                'estimated_total' => $estimatedTotal];
+                'estimated_total' => $grouped ? null : $estimatedTotal];
             $attributes = new \App\Services\TaxonAttributeService($this->db);
             $attributeRows = array_filter($criteria->conditions,
                 static fn (array $row): bool => str_starts_with($row['field'], 'attribute__'));
-            if ($attributes->definitions() !== [] && ($template !== 'grid'
+            if ($attributes->definitions() !== [] && ((! $grouped && $template !== 'grid')
                 || $criteria->attributeCriteria !== [] || $attributeRows !== [])) {
                 $contract['attribute_definitions'] = $attributes->definitions();
                 $contract['attribute_signature'] = $attributes->fingerprint();
@@ -363,6 +369,8 @@ final class ExportService
             throw new RuntimeException('Classification configuration changed. Create a new export.');
         }
         $taxa = $job['resource'] === 'taxa';
+        $template = $contract['template'];
+        $grouped = in_array($template, ['data-providers', 'data-resources'], true);
         $criteria = new SearchCriteria($contract['filters'], array_keys($contract['classifications']), $taxa);
         $alias = $taxa ? 't' : 'o';
         $candidateCriteria = $criteria;
@@ -385,8 +393,16 @@ final class ExportService
             ->orderBy($alias . '.id');
         if (! $taxa) {
             $query->select('recorded.name AS recorded_name');
+            if ($grouped || array_key_exists('data_provider_uid', $contract['columns'])) {
+                NbnAttribution::join($query);
+                foreach (NbnAttribution::FIELDS as $field => $column) {
+                    $query->select("{$column} AS {$field}");
+                }
+            }
         }
-        $rows = $search->hydrate($query->get($this->config->batchSize)->getResultArray(), $taxa);
+        $rows = $query->get($this->config->batchSize)->getResultArray();
+        $rows = $grouped ? $this->newAttributionGroups($rows, $job, $template === 'data-resources')
+            : $search->hydrate($rows, $taxa);
         if ($contract['template'] === 'stats' && $rows !== []) {
             $this->hydrateStats($rows, $contract['version'] >= 7
                 ? $criteria->statisticsRegion() : ($contract['filters']['geographic_region_id'] ?? ''));
@@ -418,13 +434,14 @@ final class ExportService
             if ($contract['version'] < 4 && $taxa) {
                 $row['conservation_status'] = $row['gb_red_list'];
             }
-            [$present, $value] = ExportTemplate::sortKey($row['export_sort'], $numeric);
-            $secondary = ! $taxa && $contract['ordering']['sort'] === 'from_date' ? $row['to_date'] : null;
+            [$present, $value] = ExportTemplate::sortKey($row['export_sort'], ! $grouped && $numeric);
+            $secondary = ! $grouped && ! $taxa && $contract['ordering']['sort'] === 'from_date' ? $row['to_date'] : null;
             [$datePresent, $dateValue] = ExportTemplate::sortKey($secondary, false);
             $payload = $this->json(ExportTemplate::cells($row, $contract['columns']));
             if (strlen($payload) > 60000) {
                 throw new RuntimeException('A projected export row exceeds the staging payload field limit.');
             }
+
             $bytes += strlen($payload);
             $staged[] = ['job_id' => $job['id'], 'record_id' => $row['id'],
                 'sort_present' => $present, 'sort_value' => $value,
@@ -455,6 +472,41 @@ final class ExportService
             }
             $this->update($job, $changes);
         });
+    }
+
+    /**
+     * Stage each provider or observed resource/provider combination once.
+     *
+     * Capture advances by occurrence ID, independently of these keys. Staged rows
+     * and the capture checkpoint commit together, so retries cannot duplicate a group.
+     *
+     * @param list<array<string, mixed>> $rows Filtered occurrence batch.
+     * @param array<string, mixed> $job Current export job.
+     * @param bool $resources Whether to group by resource/provider pair rather than provider.
+     * @return list<array<string, mixed>> Groups not already staged.
+     */
+    private function newAttributionGroups(array $rows, array $job, bool $resources): array
+    {
+        $groups = [];
+        $idField = $resources ? 'nbn_resource_id' : 'nbn_provider_id';
+        $uidField = $resources ? 'data_resource_uid' : 'data_provider_uid';
+        foreach ($rows as $row) {
+            $id = $row[$idField];
+            if ($id === null) {
+                continue;
+            }
+            // Resource groups can share a lookup ID; append the provider ID to make the key unique.
+            $key = $row[$uidField] . ($resources ? ':' . ($row['nbn_provider_id'] ?? '') : '');
+            $groups[$key] ??= ['export_sort' => $key] + $row;
+        }
+        if ($groups !== []) {
+            $existing = $this->db->table('export_rows')->select('sort_value')->where('job_id', $job['id'])
+                ->where('sort_present', 1)->whereIn('sort_value', array_keys($groups))->get()->getResultArray();
+            foreach ($existing as $row) {
+                unset($groups[$row['sort_value']]);
+            }
+        }
+        return array_values($groups);
     }
 
     /**

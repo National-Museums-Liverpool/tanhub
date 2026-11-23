@@ -276,7 +276,10 @@ final class ImportsPageTest extends CIUnitTestCase
         $mock = $this->createMock(ImportOrchestrator::class);
         $mock->expects($this->once())
             ->method('run')
-            ->with('nbn', $this->greaterThan(0), $this->greaterThan(0), false, null)
+            ->with(
+                'nbn', $this->greaterThan(0), $this->greaterThan(0), false, null,
+                $this->callback('is_callable'), $this->isType('float'),
+            )
             ->willReturn([
                 'status' => 'success',
                 'has_more' => false,

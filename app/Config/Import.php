@@ -268,7 +268,7 @@ class Import extends BaseConfig
         }
         $configuredTaxonGroups = env('import.taxonGroups');
         if (is_string($configuredTaxonGroups) && $configuredTaxonGroups !== '') {
-            $this->taxonGroups = array_map('trim', str_getcsv($configuredTaxonGroups));
+            $this->taxonGroups = array_map('trim', str_getcsv($configuredTaxonGroups, escape: "\\"));
             log_message('info', 'Configured taxon groups overriden: ' . $configuredTaxonGroups);
         }
         $configuredGeographicRegions = env('import.geographicRegions');

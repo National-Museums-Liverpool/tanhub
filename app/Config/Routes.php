@@ -81,6 +81,8 @@ $routes->group('api/v1', ['filter' => ['cors', 'api-rate-limit']], static functi
 	$routes->get('grid-square-stats/(:segment)', 'Api\\V1\\GridSquareStats::show/$1');
 
 	$routes->get('occurrences', 'Api\\V1\\Occurrences::index');
+	$routes->get('occurrences/data-providers', 'Api\\V1\\Occurrences::dataProviders');
+	$routes->get('occurrences/data-resources', 'Api\\V1\\Occurrences::dataResources');
 	$routes->get('occurrences/(:segment)', 'Api\\V1\\Occurrences::show/$1');
 
 	$routes->get('recording-schemes', 'Api\\V1\\RecordingSchemes::index');

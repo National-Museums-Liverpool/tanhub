@@ -126,6 +126,50 @@ final class GroupedImportsTest extends CIUnitTestCase
         $this->assertSame(['vice-counties', 'lrc', 'vice-counties'], $seen);
     }
 
+    public function testOccurrencePageDeadlineSavesProgressBeforeTheNextSlowPage(): void
+    {
+        $offsets = $this->offsets();
+        $offsets->setCompletion('indicia-taxonomy:geographic_regions', true);
+        $key = 'nbn-occurrences:occurrences:vice-counties';
+        $now = 100.0;
+        $requested = [];
+        $adapter = $this->createMock(OccurrenceSourceAdapterInterface::class);
+        $adapter->expects($this->exactly(3))->method('fetchPage')
+            ->willReturnCallback(static function (?string $cursor) use (&$now, &$requested): ImportPage {
+                $now += 6;
+                $requested[] = $cursor;
+                return new ImportPage([[]], 'occurrenceID:' . count($requested), count($requested) < 3);
+            });
+        $factory = $this->createMock(OccurrenceSourceAdapterFactory::class);
+        $factory->method('sourceAbbr')->willReturn('NBN');
+        $factory->method('make')->willReturn($adapter);
+        $persistence = $this->createMock(OccurrenceImportService::class);
+        $persistence->method('import')->willReturn(['fetched' => 1, 'processed' => 1] + $this->counts());
+        $assignments = $this->createMock(GeographicRegionsOccurrenceImportService::class);
+        $assignments->method('run')->willReturnCallback(static function () use (&$now): array {
+            $now += 3;
+            return ['errors' => 0];
+        });
+        $runner = new ImportOrchestrator(
+            $this->config(), $factory, $persistence, $this->runs(), $this->source(), $offsets, $assignments,
+            clock: static function () use (&$now): float {
+                return $now;
+            },
+        );
+
+        $web = $runner->run('nbn', 10, 1, pageDeadline: 125.0);
+        $this->assertSame('success', $web['status']);
+        $this->assertTrue($web['stopped_for_time_budget']);
+        $this->assertSame(2, $web['fetched']);
+        $this->assertSame('occurrenceID:2', $offsets->getCheckpoint($key));
+        $this->assertFalse($offsets->isComplete($key));
+
+        $cli = $runner->run('nbn', 10, 1);
+        $this->assertFalse($cli['stopped_for_time_budget']);
+        $this->assertTrue($offsets->isComplete($key));
+        $this->assertSame(['0', 'occurrenceID:1', 'occurrenceID:2'], $requested);
+    }
+
     /**
      * A dry run does not publish selected-group or parent progress.
      */

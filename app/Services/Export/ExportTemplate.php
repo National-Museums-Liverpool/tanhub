@@ -28,7 +28,8 @@ final class ExportTemplate
     {
         return $taxa ? ['grid' => 'Taxon grid', 'details' => 'Detailed taxa',
             'stats' => 'Taxon grid with stored all-date statistics']
-            : ['grid' => 'Occurrence grid', 'details' => 'Detailed occurrences'];
+            : ['grid' => 'Occurrence grid', 'details' => 'Detailed occurrences',
+                'data-providers' => 'Data providers', 'data-resources' => 'Data resources and providers'];
     }
 
     /**
@@ -43,6 +44,14 @@ final class ExportTemplate
     {
         if (! isset(self::choices($taxa)[$template])) {
             throw new InvalidArgumentException('Choose a valid export template.');
+        }
+        $providers = ['data_provider_uid' => 'Data provider UID', 'data_provider_name' => 'Data provider name'];
+        $resources = ['data_resource_uid' => 'Data resource UID', 'data_resource_name' => 'Data resource name'];
+        if ($template === 'data-providers') {
+            return $providers;
+        }
+        if ($template === 'data-resources') {
+            return $resources + $providers;
         }
         $columns = $taxa ? [] : ['date_label' => 'Date'];
         $columns += ['scientific_name' => 'Scientific name', 'vernacular_name' => 'Vernacular name'];
@@ -66,7 +75,7 @@ final class ExportTemplate
                 'locality' => 'Locality', 'latitude' => 'Latitude', 'longitude' => 'Longitude',
                 'grid_ref_2km' => '2 km grid ref', 'sex' => 'Sex', 'life_stage' => 'Life stage',
                 'organism_quantity' => 'Quantity', 'data_source_id' => 'Data source ID',
-                'blocked_reason' => 'Blocked reason'];
+                'blocked_reason' => 'Blocked reason'] + $providers + $resources + ['license' => 'Licence'];
         }
         if ($template === 'details' && $taxa) {
             $columns += ['id' => 'Taxon ID', 'scientific_name_identifier' => 'Scientific name identifier',

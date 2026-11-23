@@ -193,6 +193,10 @@ class Imports extends BaseController
      */
     public function process(): RedirectResponse
     {
+        $started = hrtime(true) / 1e9;
+        $phpLimit = (int) ini_get('max_execution_time');
+        $requestBudget = $phpLimit > 0 ? min(30, $phpLimit) : 30;
+        $pageDeadline = $started + max(0, $requestBudget - 5);
         $lock = service('importLock');
         if (! $lock->acquire()) {
             return redirect()->to(site_url('imports'))->with(
@@ -209,9 +213,12 @@ class Imports extends BaseController
                 return redirect()->to(site_url('imports'))->with('warning', 'No runnable requests. Check the queue for failed requests that need Retry.');
             }
             $config = config(ImportConfig::class);
-            $execution = $service->run($config->defaultLimit, $config->defaultPageSize, false, $task);
+            $execution = $service->run($config->defaultLimit, $config->defaultPageSize, false, $task, $pageDeadline);
             $result = $execution['result'];
             $summary = service('importTaskSummaryFormatter')->format($task['source_key'], $result);
+            if (($result['stopped_for_time_budget'] ?? false) === true) {
+                $summary .= ' Stopped before the next page to stay within the web request time limit.';
+            }
             $level = ($result['status'] ?? null) !== 'success'
                 ? 'error'
                 : (((int) ($result['skipped'] ?? 0)) > 0 ? 'warning' : 'message');

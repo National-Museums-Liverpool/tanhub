@@ -85,7 +85,10 @@ final class NbnAtlasOccurrencesAdapterTest extends CIUnitTestCase
                     'decimalLongitude' => '-2.2426',
                     'gridReferenceSystem' => 'EPSG:4326',
                     'dataProviderName' => 'Biological Records Centre',
+                    'dataProviderUid' => 'dp1',
                     'dataResourceName' => 'iRecord Bats',
+                    'dataResourceUid' => 'dr2',
+                    'license' => 'CC-BY-NC',
                     'identificationVerificationStatus' => 'V',
                     'coordinateUncertaintyInMeters' => '1500',
                 ],
@@ -106,6 +109,7 @@ final class NbnAtlasOccurrencesAdapterTest extends CIUnitTestCase
                     return $query['pageSize'] === '25'
                         && $query['startIndex'] === '25'
                         && $query['q'] === '*:*'
+                        && $query['fl'] === 'uuid,occurrenceID,dataProviderUid,dataProviderName,dataResourceUid,dataResourceName,license'
                         && in_array('cl254:("Cheshire" OR "South Lancashire")', $fq, true)
                         && in_array('taxonRankID:[6000 TO *]', $fq, true)
                         && in_array('kingdom:Animalia', $fq, true)
@@ -120,6 +124,7 @@ final class NbnAtlasOccurrencesAdapterTest extends CIUnitTestCase
             $client,
             [
                 'endpoint' => 'https://example.test/nbn',
+                'query' => ['fl' => 'uuid,occurrenceID'],
                 'min_taxon_rank_id' => 6000,
                 'geographic_regions' => ['Cheshire', 'South Lancashire'],
                 'nbn_filter_query' => 'fq=kingdom:Animalia&fq=-phylum:Chordata&fq=-order:Lepidoptera',
@@ -139,6 +144,10 @@ final class NbnAtlasOccurrencesAdapterTest extends CIUnitTestCase
         $this->assertSame('NHMSYS0001', $record['scientific_name_identifier']);
         $this->assertSame('NHMSYS0001', $record['given_name_identifier']);
         $this->assertSame('Biological Records Centre', $record['data_provider_name']);
+        $this->assertSame('dp1', $record['data_provider_uid']);
+        $this->assertSame('dr2', $record['data_resource_uid']);
+        $this->assertSame('iRecord Bats', $record['data_resource_name']);
+        $this->assertSame('CC-BY-NC', $record['license']);
         $this->assertSame('iRecord Bats', $record['source_name']);
         $this->assertSame('2024-05-01', $record['from_date']);
         $this->assertSame('2024-05-01', $record['to_date']);

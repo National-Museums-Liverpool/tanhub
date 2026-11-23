@@ -46,8 +46,8 @@ class OccurrenceImportService
      *   `grid_ref` from `latitude`/`longitude`/`coordinate_uncertainty_in_meters`
      *   fails (see {@see OsgbGridReferenceBuilder::buildFromWgs84()}), or the
      *   resulting/supplied `grid_ref` is still empty.
-     * - the record is an NBN copy of an occurrence already owned by iRecord
-     *   (see {@see self::shouldSkipIrecordOwnedNbnUpdate()}).
+     * - the record is an NBN copy already owned by iRecord and has no attribution
+     *   changes. If attribution changes, only those fields are updated.
      *
      * The upsert key is `unique_key`, resolved via
      * {@see self::resolveUniqueKey()} (`<SOURCE>:<remote_id>`, or
@@ -149,12 +149,30 @@ class OccurrenceImportService
         $irecDataSourceId = strtoupper($sourceAbbr) === 'NBN'
             ? $this->resolveDataSourceIdByAbbr('IREC')
             : null;
+        $atlasLookups = [];
 
         foreach ($records as $record) {
             try {
                 $remoteId = trim((string) ($record['remote_id'] ?? ''));
                 $tvk = trim((string) ($record['scientific_name_identifier'] ?? ''));
                 $givenNameTvk = trim((string) ($record['given_name_identifier'] ?? ''));
+                $uniqueKey = $this->resolveUniqueKey($record, $sourceAbbr, $remoteId);
+                $existing = $occurrencesByUniqueKey[$uniqueKey] ?? null;
+                $nbn = strtoupper($sourceAbbr) === 'NBN';
+
+                if ($remoteId !== '' && $this->shouldSkipIrecordOwnedNbnUpdate($sourceAbbr, $record, $existing, $irecDataSourceId)) {
+                    $attribution = $dryRun ? [] : $this->atlasAttribution($db, $record, $existing, $atlasLookups);
+                    if ($attribution !== []) {
+                        $this->updateAtlasAttribution($db, $existing, $attribution);
+                        $occurrencesByUniqueKey[$uniqueKey] = $attribution + $existing;
+                        $counts['updated']++;
+                    } else {
+                        $counts['skipped']++;
+                    }
+                    $counts['processed']++;
+                    $counts['last_checkpoint'] = $this->recordCheckpoint($record, $counts['last_checkpoint']);
+                    continue;
+                }
 
                 if ($remoteId === '' || $tvk === '' || $givenNameTvk === '') {
                     log_message('debug', 'Skipping occurrence record due to missing identifiers: ' . var_export($record, true));
@@ -210,8 +228,6 @@ class OccurrenceImportService
                     continue;
                 }
 
-                $uniqueKey = $this->resolveUniqueKey($record, $sourceAbbr, $remoteId);
-
                 $row = [
                     'unique_key' => $uniqueKey,
                     'taxon_id' => $linkedTaxon['id'],
@@ -235,14 +251,8 @@ class OccurrenceImportService
                     $row[$rankColumn] = $linkedTaxon[$rankColumn] ?? null;
                 }
 
-                $existing = $occurrencesByUniqueKey[$uniqueKey] ?? null;
-
-                if ($this->shouldSkipIrecordOwnedNbnUpdate($sourceAbbr, $record, $existing, $irecDataSourceId)) {
-                    log_message('debug', 'Skipping occurrence record due to being NBN copy of iRecord data: ' . var_export($record, true));
-                    $counts['skipped']++;
-                    $counts['processed']++;
-                    $counts['last_checkpoint'] = $this->recordCheckpoint($record, $counts['last_checkpoint']);
-                    continue;
+                if ($nbn && ! $dryRun) {
+                    $row += $this->atlasAttribution($db, $record, $existing, $atlasLookups);
                 }
 
                 if ($existing !== null) {
@@ -251,6 +261,7 @@ class OccurrenceImportService
 
                     if (! $dryRun) {
                         $occurrenceModel->update((int) $existing['id'], $row);
+                        $occurrencesByUniqueKey[$uniqueKey] = $row + $existing;
 
                         if ($changed) {
                             $occurrenceId = (int) $existing['id'];
@@ -484,6 +495,148 @@ class OccurrenceImportService
     }
 
     /**
+     * Replay attribution for existing, non-deleted occurrences without changing ownership or details.
+     *
+     * @param array<int, array<string, mixed>> $records Normalized Atlas page.
+     * @param bool $dryRun Count matches without writing lookup or occurrence rows.
+     * @return array{matched: int, missed: int, updated: int} Page totals.
+     */
+    public function replayAtlasAttribution(array $records, bool $dryRun = false): array
+    {
+        $db = db_connect();
+        $keys = [];
+        foreach ($records as $index => $record) {
+            $remoteId = trim((string) ($record['remote_id'] ?? ''));
+            if ($remoteId !== '') {
+                $keys[$index] = $this->resolveUniqueKey($record, 'NBN', $remoteId);
+            }
+        }
+        $existing = $this->loadRowsByColumn($db, 'occurrences', 'unique_key', array_values(array_unique($keys)));
+        $counts = ['matched' => 0, 'missed' => 0, 'updated' => 0];
+        $atlasLookups = [];
+        foreach ($records as $index => $record) {
+            $key = $keys[$index] ?? '';
+            $row = $existing[$key] ?? null;
+            if ($row === null || $row['deleted_at'] !== null) {
+                $counts['missed']++;
+                continue;
+            }
+            $counts['matched']++;
+            $attribution = $dryRun ? [] : $this->atlasAttribution($db, $record, $row, $atlasLookups);
+            if ($attribution !== []) {
+                $this->updateAtlasAttribution($db, $row, $attribution);
+                $existing[$key] = $attribution + $row;
+                $counts['updated']++;
+            }
+        }
+        return $counts;
+    }
+
+    /**
+     * Snapshot Atlas attribution, clearing occurrence fields missing from the incoming record.
+     *
+     * @param object $db Occurrence database connection.
+     * @param array<string, mixed> $record Normalized Atlas record.
+     * @param array<string, mixed>|null $existing Existing occurrence, if any.
+     * @param array<string, array<string, array{id: int, name: ?string}>> $lookups Resolved identities for this page.
+     * @return array<string, int|string|null> Attribution-only occurrence updates.
+     */
+    private function atlasAttribution(object $db, array $record, ?array $existing, array &$lookups): array
+    {
+        $provider = $this->nullableText($record['data_provider_uid'] ?? null);
+        $resource = $this->nullableText($record['data_resource_uid'] ?? null);
+        $changes = [
+            'nbn_provider_id' => $provider === null ? null : $this->cachedAtlasLookup(
+                $db, 'nbn_providers', $provider,
+                $this->nullableText($record['data_provider_name'] ?? null), $lookups,
+            ),
+            'nbn_resource_id' => $resource === null ? null : $this->cachedAtlasLookup(
+                $db, 'nbn_resources', $resource,
+                $this->nullableText($record['data_resource_name'] ?? null), $lookups,
+            ),
+            'nbn_license' => $this->nullableText($record['license'] ?? null),
+        ];
+
+        return array_filter($changes, static function ($value, string $field) use ($existing): bool {
+            $previous = $existing[$field] ?? null;
+            return $value !== $previous && (! is_int($value) || (string) $value !== (string) $previous);
+        }, ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * Reuse a page's resolved UID unless a supplied label needs to be written.
+     *
+     * @param object $db Database connection.
+     * @param string $table Atlas lookup table.
+     * @param string $uid Atlas lookup UID.
+     * @param string|null $name Supplied label; null leaves the stored label alone.
+     * @param array<string, array<string, array{id: int, name: ?string}>> $lookups Resolved identities for this page.
+     * @return int Internal lookup row ID.
+     */
+    private function cachedAtlasLookup(object $db, string $table, string $uid, ?string $name, array &$lookups): int
+    {
+        $cached = $lookups[$table][$uid] ?? null;
+        if ($cached !== null && ($name === null || $name === $cached['name'])) {
+            return $cached['id'];
+        }
+
+        $id = $this->atlasLookup($db, $table, ['uid' => $uid], $name);
+        $lookups[$table][$uid] = ['id' => $id, 'name' => $name];
+        return $id;
+    }
+
+    /**
+     * Resolve a lookup with an atomic upsert that does not erase omitted names.
+     *
+     * @throws \RuntimeException If the upsert fails or its lookup row cannot be read.
+     *
+     * @param object $db Database connection.
+     * @param string $table Atlas lookup table.
+     * @param array<string, int|string> $identity Unique lookup key.
+     * @param string|null $name Supplied display name.
+     * @return int Internal lookup row ID.
+     */
+    private function atlasLookup(object $db, string $table, array $identity, ?string $name): int
+    {
+        $values = $identity + ($name === null ? [] : ['name' => $name]);
+        $builder = $db->table($table)->onConstraint(array_keys($identity));
+        if ($name === null) {
+            // A no-op conflict update works on both SQLite and MySQL without clearing the label.
+            $builder->updateFields(['uid' => new \CodeIgniter\Database\RawSql('uid')]);
+        }
+        // An unchanged duplicate is a successful write with zero affected rows on MySQL.
+        $sql = $builder->setData($values)->getCompiledUpsert();
+        if ($db->query($sql) === false) {
+            $error = $db->error();
+            throw new \RuntimeException(sprintf(
+                'Unable to write NBN Atlas attribution lookup in %s (database error %s): %s',
+                $table,
+                $error['code'],
+                $error['message'],
+            ));
+        }
+        $row = $db->table($table)->select('id')->where($identity)->get()->getRowArray();
+        if ($row === null) {
+            throw new \RuntimeException('NBN Atlas attribution lookup was not found after writing it.');
+        }
+        return (int) $row['id'];
+    }
+
+    /**
+     * Write attribution without touching occurrence details or modification timestamps.
+     *
+     * @param object $db Database connection.
+     * @param array<string, mixed> $existing Matched occurrence.
+     * @param array<string, int|string|null> $attribution Changed fields.
+     */
+    private function updateAtlasAttribution(object $db, array $existing, array $attribution): void
+    {
+        if (! $db->table('occurrences')->where('id', $existing['id'])->update($attribution)) {
+            throw new \RuntimeException('Unable to update NBN Atlas occurrence attribution.');
+        }
+    }
+
+    /**
      * Skip updates to iRecord-owned records when processing NBN fallback data.
      *
      * Once the iRecord importer has claimed a shared `IREC:<occurrenceID>`
@@ -497,7 +650,7 @@ class OccurrenceImportService
      * @param array<string, mixed>|null $existing   Existing `occurrences` row matched by
      *                                               `unique_key`, or null when none exists.
      *
-     * @return bool True when this NBN record must be skipped rather than applied.
+     * @return bool True when only the Atlas attribution may be applied.
      */
     private function shouldSkipIrecordOwnedNbnUpdate(string $sourceAbbr, array $record, ?array $existing, ?int $irecDataSourceId = null): bool
     {

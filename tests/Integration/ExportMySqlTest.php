@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Services\Export\ExportService;
+use App\Services\Import\Persistence\OccurrenceImportService;
 use App\Services\Search\TaxonSearchService;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Events\Events;
@@ -61,6 +62,7 @@ final class ExportMySqlTest extends CIUnitTestCase
             '2026-10-13-090000_CreateExports',
             '2026-11-06-160000_AddGbDesignationLists',
             '2026-11-11-120000_AddGbDesignationOverrides',
+            '2026-11-20-150000_AddNbnOccurrenceAttribution',
         ] as $filename) {
             require_once APPPATH . 'Database/Migrations/' . $filename . '.php';
             $class = 'App\\Database\\Migrations\\' . substr($filename, 18);
@@ -116,6 +118,20 @@ final class ExportMySqlTest extends CIUnitTestCase
         }
         config(\Config\TaxonSearch::class)->classificationRanks = ['Family'];
         parent::tearDown();
+    }
+
+    public function testAtlasLookupReusesUnchangedProviderAndResourceOnMySql(): void
+    {
+        $importer = new OccurrenceImportService();
+        $lookup = new \ReflectionMethod($importer, 'atlasLookup');
+        $provider = ['uid' => 'dp-test'];
+        $providerId = $lookup->invoke($importer, $this->exportDb, 'nbn_providers', $provider, 'Provider');
+        $resource = ['uid' => 'dr-test'];
+        $resourceId = $lookup->invoke($importer, $this->exportDb, 'nbn_resources', $resource, 'Resource');
+
+        $this->assertSame($providerId, $lookup->invoke($importer, $this->exportDb, 'nbn_providers', $provider, 'Provider'));
+        $this->assertSame($resourceId, $lookup->invoke($importer, $this->exportDb, 'nbn_resources', $resource, null));
+        $this->assertSame('Resource', $this->exportDb->table('nbn_resources')->where($resource)->get()->getRowArray()['name']);
     }
 
     /**

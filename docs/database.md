@@ -279,6 +279,38 @@ abbreviation, then a colon, then the unique ID of the record as loaded from the 
 | updated_at                         | DATETIME      | YES  |     |                   | Update date                                                                                                                         |
 | deleted_at                         | DATETIME      | YES  |     |                   | Deletion date                                                                                                                       |
 
+Atlas attribution is independent of `data_source_id`. Three nullable columns are added:
+
+| Column | Type | Key | Purpose |
+| ------ | ---- | --- | ------- |
+| `nbn_resource_id` | BIGINT | Indexed FK | Resource supplied by Atlas (`nbn_resources.id`) |
+| `nbn_provider_id` | BIGINT | Indexed FK | Provider supplied by Atlas (`nbn_providers.id`) |
+| `nbn_license` | TEXT | | Occurrence-level licence supplied by Atlas |
+
+The links are independent: each Atlas update or replay stores the supplied provider, resource,
+and licence, clearing values that were not supplied. iRecord does not write these fields.
+SQLite uses nullable integer FK columns with inline references. MySQL uses unsigned bigint
+links and named FKs.
+Rollback removes the occurrence links and their indexes before dropping the lookups.
+
+The unreleased attribution migration was revised in place. Databases that ran its earlier
+version will need a manual schema update. To preserve existing attribution, copy each linked
+resource's provider to its occurrences first (using null for the placeholder provider), then
+repoint occurrences to a single resource row per UID before enforcing UID uniqueness.
+
+### nbn_providers
+
+Atlas providers, keyed by an internal auto-increment `id` and unique `uid` (`VARCHAR(100)`).
+The nullable `name` (`TEXT`) is the latest supplied label. Unknown providers are represented by a
+null occurrence FK, not by a lookup row.
+
+### nbn_resources
+
+Atlas resources, keyed by an internal auto-increment `id` and unique `uid` (`VARCHAR(100)`).
+The nullable `name` (`TEXT`) is the latest supplied label. Resources do not link to providers:
+their associations are observed from matching occurrences. A rename updates the label without
+changing identity. Grouped results omit lookup rows that have no matching occurrences.
+
 ### recording_schemes
 
 Recording schemes associated with taxa loaded in the system.

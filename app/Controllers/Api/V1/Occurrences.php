@@ -2,9 +2,11 @@
 
 namespace App\Controllers\Api\V1;
 
+use App\Services\NbnAttribution;
 use App\Services\TaxonDesignationService;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\RawSql;
+use CodeIgniter\HTTP\ResponseInterface;
 
 /**
  * API endpoints for the `occurrences` resource (individual species records).
@@ -24,6 +26,62 @@ use CodeIgniter\Database\RawSql;
  */
 class Occurrences extends ApiResourceController
 {
+    /**
+     * List known providers represented by matching occurrences.
+     *
+     * @return ResponseInterface Paginated providers.
+     */
+    public function dataProviders(): ResponseInterface
+    {
+        return $this->attributionGroups(false);
+    }
+
+    /**
+     * List resource/provider pairs represented by matching occurrences.
+     *
+     * @return ResponseInterface Paginated resource pairs.
+     */
+    public function dataResources(): ResponseInterface
+    {
+        return $this->attributionGroups(true);
+    }
+
+    /**
+     * Group the full filtered result rather than the current occurrence page.
+     *
+     * @param bool $resources Whether to list resource pairs rather than providers.
+     * @return ResponseInterface Paginated groups or a validation problem.
+     */
+    private function attributionGroups(bool $resources): ResponseInterface
+    {
+        $includes = $this->getIncludes();
+        if ($includes instanceof ResponseInterface) {
+            return $includes;
+        }
+        $pagination = $this->getPagination();
+        if ($pagination instanceof ResponseInterface) {
+            return $pagination;
+        }
+        $query = $this->filteredListQuery($includes);
+        if ($query instanceof ResponseInterface) {
+            return $query;
+        }
+
+        [$filtered] = $query;
+        $uid = $resources ? 'data_resource_uid' : 'data_provider_uid';
+        $fields = ($resources ? NbnAttribution::RESOURCE_FIELDS : []) + NbnAttribution::PROVIDER_FIELDS;
+        $db = db_connect();
+        $groups = $db->newQuery()->fromSubquery($filtered, 'matching_occurrences')
+            ->select(array_keys($fields))->distinct()->where($uid . ' IS NOT NULL');
+        $total = (clone $groups)->countAllResults();
+        $groups->orderBy($uid, 'ASC');
+        if ($resources) {
+            $groups->orderBy('data_provider_uid', 'ASC');
+        }
+        $data = $groups->limit($pagination['limit'], $pagination['offset'])->get()->getResultArray();
+
+        return $this->respondList($data, $total, $pagination['limit'], $pagination['offset']);
+    }
 
     /**
      * Retrieve list of resources that can be included (joined) in requests.
@@ -87,7 +145,7 @@ class Occurrences extends ApiResourceController
             'life_stage' => 'o.life_stage',
             'organism_quantity' => 'o.organism_quantity',
             'higher_geography_identifier' => $this->buildHigherGeographyIdentifierSql(),
-        ];
+        ] + NbnAttribution::FIELDS;
 
         if ($this->hasInclude($includes, 'data-source')) {
             $fields['data_source__abbr'] = 'ds.abbr';
@@ -265,6 +323,7 @@ class Occurrences extends ApiResourceController
             ->join('taxa t', 't.id = o.taxon_id AND t.deleted_at IS NULL AND t.blocked = 0')
             ->where('o.deleted_at IS NULL', null, false)
             ->where('o.blocked = 0', null, false);
+        NbnAttribution::join($builder);
         if ($this->hasInclude($includes, 'taxon')) {
             $this->joinRarityExclusion($builder);
         }

@@ -304,8 +304,8 @@ abstract class ApiResourceController extends ApiController
     /**
      * Handle `GET` list requests: parse includes/pagination/sort/filter, run the query, and respond.
      *
-     * Validation is performed in a fixed order (includes, pagination, sort, filter) and the
-     * first invalid parameter short-circuits with a 400 problem response. On success, a
+     * Validation is performed in a fixed order (includes, pagination, reporting, sort, filter)
+     * and the first invalid parameter short-circuits with a 400 problem response. On success, a
      * `COUNT(*)` of the filtered (but not yet limited) query is taken for the `meta.total`
      * value before the `LIMIT`/`OFFSET` page is fetched, so pagination links reflect the
      * full filtered result set rather than just the current page.
@@ -327,6 +327,32 @@ abstract class ApiResourceController extends ApiController
             return $pagination;
         }
 
+        $query = $this->filteredListQuery($includes, true);
+        if ($query instanceof ResponseInterface) {
+            return $query;
+        }
+        [$builder, $sorts] = $query;
+        $this->applySorts($builder, $sorts);
+
+        $total = (clone $builder)->countAllResults();
+        $data = $builder->limit($pagination['limit'], $pagination['offset'])->get()->getResultArray();
+        $this->augmentResponseData($data, $includes);
+        $this->hydrateAttributes($data, $includes);
+        $this->normalizeRarityExclusionData($data);
+        $this->removeInternalFields($data, $includes);
+
+        return $this->respondList($data, $total, $pagination['limit'], $pagination['offset']);
+    }
+
+    /**
+     * Build the visible, filtered set before ordering or pagination.
+     *
+     * @param array<int, string> $includes Validated includes.
+     * @param bool $parseSort Whether to validate and return ordinary record ordering.
+     * @return array{BaseBuilder, array}|ResponseInterface Filtered query or validation problem.
+     */
+    protected function filteredListQuery(array $includes, bool $parseSort = false): array|ResponseInterface
+    {
         $reportingOnly = $this->getReportingOnly();
 
         if ($reportingOnly instanceof ResponseInterface) {
@@ -336,7 +362,7 @@ abstract class ApiResourceController extends ApiController
         $this->reportingOnly = $reportingOnly;
 
         $attributeFields = $this->attributeFields($includes);
-        $sorts = $this->getSorts($this->allowedSorts($includes) + $attributeFields);
+        $sorts = $parseSort ? $this->getSorts($this->allowedSorts($includes) + $attributeFields) : [];
 
         if ($sorts instanceof ResponseInterface) {
             return $sorts;
@@ -363,22 +389,7 @@ abstract class ApiResourceController extends ApiController
         if ($reportingOnly !== null) {
             $this->applyReportingOnly($builder, $reportingOnly);
         }
-        $this->applySorts($builder, $sorts);
-
-        $total = (clone $builder)->countAllResults();
-
-        $data = $builder
-            ->limit($pagination['limit'], $pagination['offset'])
-            ->get()
-            ->getResultArray();
-
-        $this->augmentResponseData($data, $includes);
-        $this->hydrateAttributes($data, $includes);
-        $this->normalizeRarityExclusionData($data);
-
-        $this->removeInternalFields($data, $includes);
-
-        return $this->respondList($data, $total, $pagination['limit'], $pagination['offset']);
+        return [$builder, $sorts];
     }
 
     /**
@@ -937,7 +948,7 @@ abstract class ApiResourceController extends ApiController
      * @return array<string, bool>|ResponseInterface Map of requested include name => true,
      *         or a 400 problem response for an unsupported include value.
      */
-    private function getIncludes(): array|ResponseInterface
+    protected function getIncludes(): array|ResponseInterface
     {
         $raw = (string) ($this->request->getGet('include') ?? '');
 

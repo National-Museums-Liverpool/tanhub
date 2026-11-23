@@ -158,9 +158,44 @@ does not add new memberships to unchanged occurrence rows: invoke the
 [full membership rebuild](../CHANGELOG.md#full-occurrence-region-membership-rebuild) before full
 statistics recalculation. No automatic scope reconciliation or backfill workflow is provided.
 
-Note that data from iRecord should not be imported from Indicia, as it will be a duplicate and the
-iRecord copy should be more recent. Records whose `dataResourceName` contains `iRecord` are
-ignored.
+Avoid importing the same records from iRecord and other Indicia sources unless they can be
+matched reliably. For an Atlas copy to match iRecord, the Atlas record must have a numeric
+`occurrenceID`, a provider name of `Biological Records Centre`, and a resource name containing
+`iRecord`.
+
+### NBN Atlas attribution and backfill
+
+The Atlas occurrence import reads `dataProviderUid`, `dataProviderName`, `dataResourceUid`,
+`dataResourceName` and `license`. Where the existing duplicate matcher recognises a shared
+record, iRecord owns the occurrence details and Atlas owns these attribution fields, regardless
+of import order. Each Atlas update replaces the occurrence's provider, resource and licence.
+Null or missing values clear the respective field. Display names reflect the latest supplied
+labels for each UID.
+
+The import and backfill reuse provider and resource lookups within each page. A new label for
+an already-seen UID is still saved.
+
+Apply the schema migration, then use the following on staging to check coverage before replaying
+existing records. Substitute a configured geography group key:
+
+```shell
+php spark import:nbn-attribution --group vice-counties --pages 10 --dry-run
+php spark import:nbn-attribution --group vice-counties --pages 10
+```
+
+Omit `--group` only if exactly one group is configured. Repeat for each group until it reports
+**Complete**. The report shows matched and missed records, plus changed occurrence links or
+licences for that invocation. Dry runs do not advance progress. Failed pages can be retried;
+`--restart` restarts only the selected backfill stream. The replay uses separate
+`nbn-attribution:<group>` checkpoints and never inserts occurrences, changes their ownership or
+details, resets normal import progress, or rebuilds statistics.
+
+If a run stops on an attribution lookup write error, check the import log for the database
+error and retry after fixing it. You do not need to reset the checkpoint.
+
+Before public rollout, check sample Atlas records for all five fields, verify applicable
+redistribution and attribution terms (including restricted and merged iRecord records), and
+check grouped query and download performance on representative filtered workloads.
 
 ## Running the imports using the admin user interface
 
@@ -170,6 +205,11 @@ through `Config\Import.defaultLimit`. Without a scheduled runner, use **Process 
 until the task completes. Refreshing the page only displays progress; it does not run a batch.
 Where an import requires another import to complete first, the blocking tasks are shown and
 processed before the requested task. See [queue controls](./admin-ui.md#imports) for details.
+
+For occurrence imports started from the UI, the runner measures each page's fetch and processing
+time. It saves its checkpoint and leaves the task queued if another page is unlikely to fit,
+reserving five seconds of the web request budget to finish. It always attempts one page, so an
+unusually slow page can still time out. Scheduled and manual CLI imports keep their normal limits.
 
 The dependency rules are shared with the `import:auto` command. A task that is shown as blocked
 here is skipped by automation until all its prerequisite tasks are complete. Automatic scheduling

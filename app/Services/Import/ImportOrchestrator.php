@@ -40,6 +40,7 @@ class ImportOrchestrator
      * @param ImportOffsetModel|null              $importOffsetModel Import offset/checkpoint model.
     * @param GeographicRegionsOccurrenceImportService|null $geographicRegionsOccurrenceImportService Geographic assignment service.
         * @param StatsDirtyScopeService|null             $statsDirtyScopeService Dirty statistics queue service.
+     * @param \Closure(): float|null $clock Monotonic clock in seconds; defaults to hrtime.
      */
     public function __construct(
         private readonly ?ImportConfig $config = null,
@@ -50,6 +51,7 @@ class ImportOrchestrator
         private readonly ?ImportOffsetModel $importOffsetModel = null,
         private readonly ?GeographicRegionsOccurrenceImportService $geographicRegionsOccurrenceImportService = null,
         private readonly ?StatsDirtyScopeService $statsDirtyScopeService = null,
+        private readonly ?\Closure $clock = null,
     ) {
     }
 
@@ -60,7 +62,8 @@ class ImportOrchestrator
      * successful checkpoint, else `'0'` for a brand-new `nbn` source), then
      * repeatedly fetches and persists pages of up to `$pageSize` records
      * until either `$limit` records have been processed, the adapter reports
-     * no more pages, a page returns zero records, or a row error occurs.
+     * no more pages, a page returns zero records, a row error occurs, or the next
+     * page is predicted to exceed the optional web deadline.
      * After each page, geographic memberships for that page's changed occurrences
      * are rebuilt immediately. The checkpoint advances to the persistence service's
      * reported `last_checkpoint` (falling back to the adapter's
@@ -89,12 +92,13 @@ class ImportOrchestrator
      * @param string|null $checkpointOverride Optional checkpoint to resume from instead
      *                                        of the last successful checkpoint.
      * @param callable(int): void|null $onRunCreated Callback linking a new run to its queue request.
+     * @param float|null $pageDeadline Monotonic deadline in seconds, supplied by the web runner only.
      *
-     * @return array<string, int|string|null> Result with `run_id`, `status`
+     * @return array<string, int|string|bool|null> Result with `run_id`, `status`
      *         (`success`|`failed`), `checkpoint` (final checkpoint reached),
      *         `fetched`, `inserted`, `updated`, `skipped`, and `errors`
      *         (totals across all pages processed in this run), plus `geography_group`
-     *         for the selected NBN stream (null for Indicia).
+     *         for the selected NBN stream (null for Indicia), and `stopped_for_time_budget`.
      *
      * @throws InvalidArgumentException When no `data_sources` row exists for the
      *                                  source's configured abbreviation.
@@ -110,6 +114,7 @@ class ImportOrchestrator
         bool $dryRun = false,
         ?string $checkpointOverride = null,
         ?callable $onRunCreated = null,
+        ?float $pageDeadline = null,
     ): array {
         $config = $this->config ?? config(ImportConfig::class);
         $adapterFactory = $this->adapterFactory ?? new OccurrenceSourceAdapterFactory($config);
@@ -174,6 +179,9 @@ class ImportOrchestrator
         $processed = 0;
         $hasMore = true;
         $geographicRegionAssignmentFailed = false;
+        $stoppedForTimeBudget = false;
+        $longestPage = 0.0;
+        $clock = $this->clock ?? static fn (): float => hrtime(true) / 1e9;
 
         try {
             $adapter = $adapterFactory->make($source, $group);
@@ -181,6 +189,14 @@ class ImportOrchestrator
                 $onRunCreated($runId);
             }
             while ($hasMore && $processed < $limit) {
+                if ($pageDeadline !== null) {
+                    $pageStarted = $clock();
+                    // Always attempt one page so repeated UI batches can make progress.
+                    if ($longestPage > 0 && $pageStarted + $longestPage >= $pageDeadline) {
+                        $stoppedForTimeBudget = true;
+                        break;
+                    }
+                }
                 $batchLimit = min($pageSize, $limit - $processed);
                 $page = $adapter->fetchPage($checkpoint, $batchLimit);
 
@@ -234,6 +250,10 @@ class ImportOrchestrator
                 if ($counts['errors'] > 0 || $geographicRegionAssignmentFailed) {
                     break;
                 }
+
+                if ($pageDeadline !== null) {
+                    $longestPage = max($longestPage, $clock() - $pageStarted);
+                }
             }
 
             $status = $total['errors'] > 0 ? 'failed' : 'success';
@@ -260,7 +280,8 @@ class ImportOrchestrator
                 'skipped_count' => $total['skipped'],
                 'error_count' => $total['errors'],
                 'message' => ($group !== null ? 'Geography group: ' . $group . '. ' : '')
-                    . ($dryRun ? 'Dry-run execution.' : ($total['errors'] > 0 ? 'Import stopped on first row error. Re-run to continue from the last successful checkpoint.' : 'Batch completed.')),
+                    . ($dryRun ? 'Dry-run execution.' : ($total['errors'] > 0 ? 'Import stopped on first row error. Re-run to continue from the last successful checkpoint.' : 'Batch completed.'))
+                    . ($stoppedForTimeBudget ? ' Paused before the next page to stay within the web request time limit.' : ''),
                 'finished_at' => date('Y-m-d H:i:s'),
             ]);
 
@@ -274,6 +295,7 @@ class ImportOrchestrator
                 'updated' => $total['updated'],
                 'skipped' => $total['skipped'],
                 'errors' => $total['errors'],
+                'stopped_for_time_budget' => $stoppedForTimeBudget,
             ];
         } catch (\Throwable $exception) {
             if (! $dryRun) {

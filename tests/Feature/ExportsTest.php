@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Services\Export\ExportService;
 use App\Services\Export\ExportTemplate;
+use App\Services\Import\Persistence\OccurrenceImportService;
 use CodeIgniter\Events\Events;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
@@ -131,6 +132,158 @@ final class ExportsTest extends CIUnitTestCase
         }
         fclose($file);
         return $rows;
+    }
+
+    public function testGroupedAttributionDownloadsDeduplicateAcrossFilteredBatches(): void
+    {
+        $db = db_connect();
+        $db->table('occurrences')->whereIn('id', [2, 3, 4])
+            ->update(['from_date' => '2010-02-01', 'to_date' => '2010-02-01']);
+        $db->table('nbn_providers')->upsert(['uid' => 'dp-export-a', 'name' => '=Provider A']);
+        $db->table('nbn_providers')->upsert(['uid' => 'dp-export-b', 'name' => 'Provider B']);
+        $db->table('nbn_providers')->upsert(['uid' => 'dp-export-excluded', 'name' => 'Excluded']);
+        $db->table('nbn_resources')->upsert(['uid' => 'dr-export', 'name' => 'Resource']);
+        $resource = $db->table('nbn_resources')->where('uid', 'dr-export')->get()->getRowArray();
+        foreach (['dp-export-a' => [2, 3], 'dp-export-b' => [4], 'dp-export-excluded' => [1]] as $uid => $ids) {
+            $provider = $db->table('nbn_providers')->where('uid', $uid)->get()->getRowArray();
+            $db->table('occurrences')->whereIn('id', $ids)
+                ->update(['nbn_resource_id' => $resource['id'], 'nbn_provider_id' => $provider['id'], 'nbn_license' => 'CC-BY']);
+        }
+
+        $filters = ['from_date' => '2010-02-01'];
+        $providers = $this->finish($this->exports->create(1, 'occurrences', $filters, 'data-providers'));
+        $this->assertSame([
+            ['Data provider UID', 'Data provider name'], ['dp-export-a', "'=Provider A"], ['dp-export-b', 'Provider B'],
+        ], $this->records($providers));
+        $resources = $this->finish($this->exports->create(1, 'occurrences', $filters, 'data-resources'));
+        $this->assertSame([
+            ['Data resource UID', 'Data resource name', 'Data provider UID', 'Data provider name'],
+            ['dr-export', 'Resource', 'dp-export-a', "'=Provider A"], ['dr-export', 'Resource', 'dp-export-b', 'Provider B'],
+        ], $this->records($resources));
+        $details = $this->finish($this->exports->create(1, 'occurrences', $filters, 'details'));
+        $records = $this->records($details);
+        $this->assertCount(4, $records);
+        [$columns, $first] = $records;
+        $row = array_combine($columns, $first);
+        $this->assertSame('dr-export', $row['Data resource UID']);
+        $this->assertSame('CC-BY', $row['Licence']);
+    }
+
+    public function testAtlasAttributionSurvivesBothImportOrdersAndAnAttributionOnlyReplay(): void
+    {
+        $db = db_connect();
+        $importer = new OccurrenceImportService();
+        $atlas = [
+            'occurrence_id' => '501', 'remote_id' => 'atlas-501', 'source_name' => 'iRecord Bats',
+            'data_provider_name' => 'Biological Records Centre', 'data_provider_uid' => 'dp-import',
+            'data_resource_uid' => 'dr-import', 'data_resource_name' => 'Atlas name', 'license' => 'CC-BY',
+            'scientific_name_identifier' => 'SCI-1', 'given_name_identifier' => 'NAME-1',
+            'grid_ref' => 'SJ1234', 'grid_ref_system' => 'OSGB', 'recorded_by' => 'From Atlas',
+        ];
+        $db->table('data_sources')->upsert(['id' => 93, 'abbr' => 'IREC', 'title' => 'iRecord', 'url' => 'https://example.com']);
+        $irecord = ['remote_id' => '501', 'recorded_by' => 'From iRecord', 'license' => 'do not use'] + $atlas;
+        $this->assertSame(1, $importer->import([$atlas], 91, 'NBN')['inserted']);
+        $this->assertSame(1, $importer->import([$irecord], 93, 'IREC')['updated']);
+        $row = $db->table('occurrences')->where('unique_key', 'IREC:501')->get()->getRowArray();
+        $this->assertSame('CC-BY', $row['nbn_license']);
+        $this->assertSame('From iRecord', $row['recorded_by']);
+
+        $this->assertSame(1, $importer->import([['remote_id' => '502'] + $irecord], 93, 'IREC')['inserted']);
+        $incoming = ['occurrence_id' => '502', 'remote_id' => 'atlas-502', 'grid_ref' => ''] + $atlas;
+        $result = $importer->import([$incoming], 91, 'NBN');
+        $this->assertSame(1, $result['updated']);
+        $this->assertSame([], $result['changed_occurrences']);
+        $second = $db->table('occurrences')->where('unique_key', 'IREC:502')->get()->getRowArray();
+        $this->assertSame($row['nbn_resource_id'], $second['nbn_resource_id']);
+
+        $replay = ['data_provider_uid' => null, 'license' => null, 'data_resource_name' => 'Renamed'] + $incoming;
+        $missing = ['occurrence_id' => '503', 'remote_id' => 'atlas-503'] + $incoming;
+        $this->assertSame(['matched' => 1, 'missed' => 1, 'updated' => 0], $importer->replayAtlasAttribution([$replay, $missing], true));
+        $this->assertSame(['matched' => 1, 'missed' => 1, 'updated' => 1], $importer->replayAtlasAttribution([$replay, $missing]));
+        $this->assertSame(['matched' => 1, 'missed' => 1, 'updated' => 0], $importer->replayAtlasAttribution([$replay, $missing]));
+        $second['nbn_license'] = null;
+        $second['nbn_provider_id'] = null;
+        $this->assertSame($second, $db->table('occurrences')->where('id', $second['id'])->get()->getRowArray());
+        $this->assertSame('Renamed', $db->table('nbn_resources')->where('id', $second['nbn_resource_id'])->get()->getRowArray()['name']);
+
+        $providerOnly = ['data_resource_uid' => null] + $incoming;
+        $this->assertSame(1, $importer->import([$providerOnly], 91, 'NBN')['updated']);
+        $second['nbn_resource_id'] = null;
+        $second['nbn_provider_id'] = $row['nbn_provider_id'];
+        $second['nbn_license'] = 'CC-BY';
+        $this->assertSame($second, $db->table('occurrences')->where('id', $second['id'])->get()->getRowArray());
+    }
+
+    public function testAtlasReusesPageLookupsWithoutSkippingLabelChanges(): void
+    {
+        $db = db_connect();
+        $importer = new OccurrenceImportService();
+        $records = [];
+        for ($i = 0; $i < 30; $i++) {
+            $records[] = [
+                'remote_id' => "cached-{$i}", 'data_resource_uid' => 'dr-cache',
+                'data_provider_uid' => 'dp-cache', 'data_provider_name' => 'Provider',
+                'data_resource_name' => $i === 29 ? null : ($i < 15 ? 'Original resource' : 'Renamed resource'),
+                'scientific_name_identifier' => 'SCI-1', 'given_name_identifier' => 'NAME-1',
+                'grid_ref' => 'SJ1234', 'grid_ref_system' => 'OSGB',
+            ];
+        }
+        $queries = 0;
+        $listener = static function (\CodeIgniter\Database\Query $query) use (&$queries): void {
+            if (preg_match('/nbn_(providers|resources)[`"]/', $query->getQuery()) === 1) {
+                $queries++;
+            }
+        };
+        Events::on('DBQuery', $listener);
+        try {
+            $this->assertSame(30, $importer->import($records, 91, 'NBN')['inserted']);
+            $this->assertSame(6, $queries);
+            $queries = 0;
+            $first = $records[0];
+            $first['data_resource_name'] = 'Backfill name';
+            $second = ['remote_id' => 'cached-1'] + $first;
+            $this->assertSame(
+                ['matched' => 2, 'missed' => 0, 'updated' => 0],
+                $importer->replayAtlasAttribution([$first, $second]),
+            );
+            $this->assertSame(4, $queries);
+        } finally {
+            Events::removeListener('DBQuery', $listener);
+        }
+        $this->assertSame('Backfill name', $db->table('nbn_resources')->where('uid', 'dr-cache')->get()->getRowArray()['name']);
+    }
+
+    public function testAtlasSharesResourceAcrossOccurrencesWithAndWithoutAProvider(): void
+    {
+        $db = db_connect();
+        $importer = new OccurrenceImportService();
+        $atlas = [
+            'remote_id' => 'unknown-a', 'data_resource_uid' => 'dr-unknown',
+            'data_resource_name' => 'Unknown provider resource',
+            'scientific_name_identifier' => 'SCI-1', 'given_name_identifier' => 'NAME-1',
+            'grid_ref' => 'SJ1234', 'grid_ref_system' => 'OSGB',
+        ];
+        $second = ['remote_id' => 'unknown-b'] + $atlas;
+        $this->assertSame(2, $importer->import([$atlas, $second], 91, 'NBN', true)['inserted']);
+        $this->assertSame(0, $db->table('nbn_resources')->where('uid', 'dr-unknown')->countAllResults());
+        $this->assertSame(2, $importer->import([$atlas, $second], 91, 'NBN')['inserted']);
+        $this->assertSame(1, $db->table('nbn_resources')->where('uid', 'dr-unknown')->countAllResults());
+        $this->assertSame(1, $importer->replayAtlasAttribution([['data_provider_uid' => 'dp-now-known'] + $atlas])['updated']);
+        $this->assertSame(1, $db->table('nbn_resources')->where('uid', 'dr-unknown')->countAllResults());
+        $resources = $this->finish($this->exports->create(1, 'occurrences', [], 'data-resources'));
+        $this->assertSame([
+            ['Data resource UID', 'Data resource name', 'Data provider UID', 'Data provider name'],
+            ['dr-unknown', 'Unknown provider resource', '', ''],
+            ['dr-unknown', 'Unknown provider resource', 'dp-now-known', ''],
+        ], $this->records($resources));
+
+        $this->assertSame(1, $importer->import([[
+            'data_provider_uid' => null, 'data_resource_uid' => null, 'license' => null,
+        ] + $atlas], 91, 'NBN')['updated']);
+        $row = $db->table('occurrences')->where('unique_key', 'NBN:unknown-a')->get()->getRowArray();
+        $this->assertNull($row['nbn_provider_id']);
+        $this->assertNull($row['nbn_resource_id']);
+        $this->assertNull($row['nbn_license']);
     }
 
     /**
@@ -436,6 +589,31 @@ final class ExportsTest extends CIUnitTestCase
         $this->assertSame(1, (int) $data['data']['captured_rows']);
         $this->assertArrayHasKey('csrf', $data);
         $this->assertArrayNotHasKey('contract', $data['data']);
+    }
+
+    /**
+     * Report export lock contention instead of disguising it as a deployment failure.
+     */
+    public function testExportCreationReportsBusyLock(): void
+    {
+        $this->staffUser();
+        mkdir($this->directory, 0700, true);
+        $lock = fopen($this->directory . '/global.lock', 'c+b');
+        $this->assertIsResource($lock);
+        $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+
+        try {
+            $result = $this->post('exports', [
+                csrf_token() => csrf_hash(), 'resource' => 'taxa',
+                'template' => 'grid', 'criteria' => '{}',
+            ]);
+
+            $result->assertRedirect();
+            $this->assertSame('Another export request is busy. Please try again.', session('error'));
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     /**

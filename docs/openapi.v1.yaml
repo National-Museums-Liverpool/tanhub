@@ -182,6 +182,10 @@ paths:
     get:
       tags: [occurrences]
       summary: List occurrences
+      description: >-
+        Each occurrence includes nullable Atlas attribution fields: data_provider_uid,
+        data_provider_name, data_resource_uid, data_resource_name, and license. These describe
+        the Atlas copy, not the import source or the licence of a merged record.
       parameters:
         - $ref: '#/components/parameters/IncludedRarityExclusion'
         - $ref: '#/components/parameters/OccurrencesInclude'
@@ -193,10 +197,57 @@ paths:
           $ref: '#/components/responses/ListResponse'
         default:
           $ref: '#/components/responses/Problem'
+  /occurrences/data-providers:
+    get:
+      tags: [occurrences]
+      summary: List Atlas providers represented by matching occurrences
+      description: >-
+        Accepts the same filters and includes as the occurrence list. Pagination applies to
+        distinct known providers, ordered by UID, not to occurrences.
+      parameters:
+        - $ref: '#/components/parameters/OccurrencesInclude'
+        - $ref: '#/components/parameters/IncludedRarityExclusion'
+        - $ref: '#/components/parameters/ReportingOnly'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paginated rows with data_provider_uid and nullable data_provider_name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEnvelope'
+        default:
+          $ref: '#/components/responses/Problem'
+  /occurrences/data-resources:
+    get:
+      tags: [occurrences]
+      summary: List Atlas resource/provider pairs represented by matching occurrences
+      description: >-
+        Accepts the same filters and includes as the occurrence list. Pagination applies to
+        distinct pairs, ordered by resource UID and then provider UID.
+      parameters:
+        - $ref: '#/components/parameters/OccurrencesInclude'
+        - $ref: '#/components/parameters/IncludedRarityExclusion'
+        - $ref: '#/components/parameters/ReportingOnly'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: >-
+            Paginated rows with data_resource_uid, nullable data_resource_name, and nullable
+            data_provider_uid and data_provider_name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEnvelope'
+        default:
+          $ref: '#/components/responses/Problem'
   /occurrences/{unique_key}:
     get:
       tags: [occurrences]
       summary: Get one occurrence
+      description: Includes the same nullable Atlas attribution fields as the occurrence list.
       parameters:
         - $ref: '#/components/parameters/OccurrencesInclude'
         - name: unique_key

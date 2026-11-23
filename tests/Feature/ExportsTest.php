@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Database\Seeds\DataSourcesSeeder;
 use App\Services\Export\ExportService;
 use App\Services\Export\ExportTemplate;
 use App\Services\Import\Persistence\OccurrenceImportService;
@@ -150,7 +151,10 @@ final class ExportsTest extends CIUnitTestCase
                 ->update(['nbn_resource_id' => $resource['id'], 'nbn_provider_id' => $provider['id'], 'nbn_license' => 'CC-BY']);
         }
 
-        $filters = ['from_date' => '2010-02-01'];
+        $filters = [
+            'from_date' => '2010-02-01',
+            'conditions' => [['field' => 'data_resource_name', 'operator' => 'eq', 'value' => 'Resource']],
+        ];
         $providers = $this->finish($this->exports->create(1, 'occurrences', $filters, 'data-providers'));
         $this->assertSame([
             ['Data provider UID', 'Data provider name'], ['dp-export-a', "'=Provider A"], ['dp-export-b', 'Provider B'],
@@ -180,15 +184,18 @@ final class ExportsTest extends CIUnitTestCase
             'scientific_name_identifier' => 'SCI-1', 'given_name_identifier' => 'NAME-1',
             'grid_ref' => 'SJ1234', 'grid_ref_system' => 'OSGB', 'recorded_by' => 'From Atlas',
         ];
-        $db->table('data_sources')->upsert(['id' => 93, 'abbr' => 'IREC', 'title' => 'iRecord', 'url' => 'https://example.com']);
+        \Config\Database::seeder()->call(DataSourcesSeeder::class);
+        $irecordSource = $db->table('data_sources')->select('id')->where('abbr', 'IREC')->get()->getRowArray();
+        $this->assertNotNull($irecordSource);
+        $irecordSourceId = (int) $irecordSource['id'];
         $irecord = ['remote_id' => '501', 'recorded_by' => 'From iRecord', 'license' => 'do not use'] + $atlas;
         $this->assertSame(1, $importer->import([$atlas], 91, 'NBN')['inserted']);
-        $this->assertSame(1, $importer->import([$irecord], 93, 'IREC')['updated']);
+        $this->assertSame(1, $importer->import([$irecord], $irecordSourceId, 'IREC')['updated']);
         $row = $db->table('occurrences')->where('unique_key', 'IREC:501')->get()->getRowArray();
         $this->assertSame('CC-BY', $row['nbn_license']);
         $this->assertSame('From iRecord', $row['recorded_by']);
 
-        $this->assertSame(1, $importer->import([['remote_id' => '502'] + $irecord], 93, 'IREC')['inserted']);
+        $this->assertSame(1, $importer->import([['remote_id' => '502'] + $irecord], $irecordSourceId, 'IREC')['inserted']);
         $incoming = ['occurrence_id' => '502', 'remote_id' => 'atlas-502', 'grid_ref' => ''] + $atlas;
         $result = $importer->import([$incoming], 91, 'NBN');
         $this->assertSame(1, $result['updated']);

@@ -132,6 +132,15 @@
                             </label>
                             <input class="form-control" id="organism_quantity" type="text" value="<?= esc((string) ($page['occurrence']['organism_quantity'] ?? '')) ?>" disabled>
                         </div>
+                        <?php foreach ($page['attributionLabels'] as $field => $label): ?>
+                            <div class="col-md-6">
+                                <label class="form-label" for="<?= esc($field, 'attr') ?>">
+                                    <?= esc($label) ?>
+                                    <span class="badge bg-secondary ms-2">Read-only</span>
+                                </label>
+                                <input class="form-control" id="<?= esc($field, 'attr') ?>" type="text" value="<?= esc($page['referenceLabels'][$field] ?? '', 'attr') ?>" readonly>
+                            </div>
+                        <?php endforeach; ?>
                         <div class="col-md-6">
                             <label class="form-label" for="blocked">Blocked</label>
                             <select class="form-select<?= isset($errors['blocked']) ? ' is-invalid' : '' ?>" id="blocked" name="blocked">

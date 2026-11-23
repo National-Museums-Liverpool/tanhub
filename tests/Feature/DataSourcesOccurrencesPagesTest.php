@@ -67,6 +67,44 @@ final class DataSourcesOccurrencesPagesTest extends CIUnitTestCase
         $occurrences->assertSee('NBN:123456789');
     }
 
+    public function testOccurrenceAttributionIsReadOnlyAndSearchableInAdvancedFilters(): void
+    {
+        $this->authenticateAs('occurrence-attribution@example.com', 'manager');
+        $db = db_connect();
+        $db->table('nbn_providers')->upsert(['uid' => 'dp-staff', 'name' => 'Staff provider']);
+        $db->table('nbn_resources')->upsert(['uid' => 'dr-staff', 'name' => 'Staff resource']);
+        $provider = $db->table('nbn_providers')->where('uid', 'dp-staff')->get()->getRowArray();
+        $resource = $db->table('nbn_resources')->where('uid', 'dr-staff')->get()->getRowArray();
+        $db->table('occurrences')->where('id', 1)
+            ->update(['nbn_provider_id' => $provider['id'], 'nbn_resource_id' => $resource['id']]);
+
+        $details = $this->get('occurrences/1');
+        $details->assertStatus(200);
+        $document = new \DOMDocument();
+        $document->loadHTML($details->response()->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($document);
+        $list = $this->get('occurrences');
+        $list->assertStatus(200);
+        foreach ([
+            'data_provider_uid' => ['Data provider UID', 'dp-staff'],
+            'data_provider_name' => ['Data provider name', 'Staff provider'],
+            'data_resource_uid' => ['Data resource UID', 'dr-staff'],
+            'data_resource_name' => ['Data resource name', 'Staff resource'],
+        ] as $field => [$label, $value]) {
+            $details->assertSee($label);
+            $input = $xpath->query("//input[@id='{$field}' and @readonly and not(@name)]")->item(0);
+            $this->assertInstanceOf(\DOMElement::class, $input);
+            $this->assertSame($value, $input->getAttribute('value'));
+            $list->assertSee($label);
+            $filtered = $this->get('occurrences?' . http_build_query([
+                'conditions' => [['field' => $field, 'operator' => 'eq', 'value' => $value]],
+            ]));
+            $filtered->assertStatus(200);
+            $filtered->assertSee('NBN:123456789');
+            $filtered->assertDontSee('NBN:BLOCKED001');
+        }
+    }
+
     public function testAdminCanCreateAndUpdateDataSource(): void
     {
         $this->authenticateAs('data-sources-admin@example.com', 'admin');

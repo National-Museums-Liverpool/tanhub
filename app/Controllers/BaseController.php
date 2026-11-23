@@ -102,6 +102,8 @@ abstract class BaseController extends Controller
             $navItems[] = $this->navDropdown('Lookups', [
                 $this->navLink('Data sources', site_url('data-sources'), 'data-sources'),
                 $this->navLink('Geographic regions', site_url('geographic-regions'), 'geographic-regions'),
+                $this->navLink('NBN Data Providers', site_url('nbn-providers'), 'nbn-providers'),
+                $this->navLink('NBN Data Resources', site_url('nbn-resources'), 'nbn-resources'),
                 $this->navLink('Recording schemes', site_url('recording-schemes'), 'recording-schemes'),
             ]);
             $navItems[] = $this->navDropdown('Taxonomy', [

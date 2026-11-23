@@ -2,6 +2,7 @@
 
 namespace App\Services\Search;
 
+use App\Services\NbnAttribution;
 use InvalidArgumentException;
 
 /**
@@ -74,6 +75,10 @@ final class SearchFieldCatalog
             $fields[$key] = ['label' => $label, 'type' => $type, 'domain' => 'occurrence', 'legacy' => true];
         }
         if (! $taxa) {
+            foreach (NbnAttribution::LABELS as $key => $label) {
+                $fields[$key] = ['label' => $label, 'type' => 'text', 'domain' => 'occurrence',
+                    'column' => NbnAttribution::FIELDS[$key]];
+            }
             foreach (['unique_key', 'recorded_name', 'grid_ref', 'grid_ref_2km', 'locality', 'recorded_by',
                 'identified_by', 'identification_verification_status', 'sex', 'life_stage',
                 'organism_quantity'] as $key) {

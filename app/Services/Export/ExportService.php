@@ -387,14 +387,14 @@ final class ExportService
         $candidateIds = array_column($search->query($candidateCriteria, $taxa, null, true)
             ->where($alias . '.id >', $job['capture_id'])->where($alias . '.id <=', $job['max_id'])
             ->orderBy($alias . '.id')->get($this->config->batchSize)->getResultArray(), 'id');
-        $query = $search->query($criteria, $taxa, $taxa ? ($candidateIds ?: [0]) : null)
+        $includeAttribution = ! $taxa && ($grouped || array_key_exists('data_provider_uid', $contract['columns']));
+        $query = $search->query($criteria, $taxa, $taxa ? ($candidateIds ?: [0]) : null, includeAttribution: $includeAttribution)
             ->select($contract['ordering']['column'] . ' AS export_sort', false)
             ->whereIn($alias . '.id', $candidateIds === [] ? [0] : $candidateIds)
             ->orderBy($alias . '.id');
         if (! $taxa) {
             $query->select('recorded.name AS recorded_name');
-            if ($grouped || array_key_exists('data_provider_uid', $contract['columns'])) {
-                NbnAttribution::join($query);
+            if ($includeAttribution) {
                 foreach (NbnAttribution::FIELDS as $field => $column) {
                     $query->select("{$column} AS {$field}");
                 }

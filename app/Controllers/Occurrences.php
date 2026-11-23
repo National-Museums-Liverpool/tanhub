@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Models\OccurrenceModel;
+use App\Services\NbnAttribution;
 use App\Services\Search\TaxonSearchService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\RedirectResponse;
@@ -56,6 +57,7 @@ class Occurrences extends BaseController
             'bodyClass' => 'app-shell auth-page',
             'occurrence' => $occurrence,
             'referenceLabels' => $this->referenceLabels($occurrence),
+            'attributionLabels' => NbnAttribution::LABELS,
         ]);
     }
 
@@ -124,7 +126,7 @@ class Occurrences extends BaseController
     }
 
     /**
-     * Resolve human-readable labels for occurrence foreign keys.
+     * Resolve occurrence reference labels and Atlas attribution for the details page.
      *
      * @param array<string, mixed> $occurrence Occurrence row.
      * @return array<string, string>
@@ -150,6 +152,17 @@ class Occurrences extends BaseController
         if ($dataSourceId > 0) {
             $row = $db->table('data_sources')->select('abbr, title')->where('id', $dataSourceId)->get()->getRowArray();
             $labels['data_source_id'] = trim((string) (($row['abbr'] ?? '') . ' ' . ($row['title'] ?? '')));
+        }
+
+        foreach (['provider' => 'nbn_providers', 'resource' => 'nbn_resources'] as $type => $table) {
+            $id = $occurrence["nbn_{$type}_id"] ?? null;
+            if ($id !== null) {
+                $row = $db->table($table)->select('uid, name')->where('id', $id)->get()->getRowArray();
+                foreach (['uid', 'name'] as $field) {
+                    $key = "data_{$type}_{$field}";
+                    $labels[$key] = (string) ($row[$field] ?? '');
+                }
+            }
         }
 
         return $labels;

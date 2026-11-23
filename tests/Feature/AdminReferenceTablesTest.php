@@ -55,7 +55,8 @@ final class AdminReferenceTablesTest extends CIUnitTestCase
      */
     public function testListPagesRequireLogin(): void
     {
-        foreach (['taxon-groups', 'taxon-ranks', 'taxa', 'geographic-regions', 'recording-schemes', 'data-sources', 'occurrences'] as $path) {
+        foreach (['taxon-groups', 'taxon-ranks', 'taxa', 'geographic-regions', 'recording-schemes',
+            'data-sources', 'occurrences', 'nbn-providers', 'nbn-providers/1', 'nbn-resources', 'nbn-resources/1'] as $path) {
             $result = $this->get($path);
             $result->assertStatus(302);
             $result->assertRedirect();
@@ -69,7 +70,8 @@ final class AdminReferenceTablesTest extends CIUnitTestCase
     {
         $this->authenticateAs('general-user@example.com', 'user');
 
-        foreach (['taxon-groups', 'taxon-ranks', 'taxa', 'geographic-regions', 'recording-schemes', 'data-sources', 'occurrences'] as $path) {
+        foreach (['taxon-groups', 'taxon-ranks', 'taxa', 'geographic-regions', 'recording-schemes',
+            'data-sources', 'occurrences', 'nbn-providers', 'nbn-providers/1', 'nbn-resources', 'nbn-resources/1'] as $path) {
             $result = $this->get($path);
             $result->assertStatus(302);
             $result->assertRedirect();
@@ -110,6 +112,42 @@ final class AdminReferenceTablesTest extends CIUnitTestCase
         $occurrences = $this->get('occurrences');
         $occurrences->assertStatus(200);
         $occurrences->assertSee('Occurrences');
+    }
+
+    public function testManagerCanSearchAndViewReadOnlyAtlasLookupsFromNavigation(): void
+    {
+        $this->authenticateAs('manager-atlas-lookups@example.com', 'manager');
+        $db = db_connect();
+        foreach ([
+            ['nbn-providers', 'nbn_providers', 'dp-lookup', 'Example Provider', 'NBN Data Provider'],
+            ['nbn-resources', 'nbn_resources', 'dr-lookup', 'Example Resource', 'NBN Data Resource'],
+        ] as [$path, $table, $uid, $name, $title]) {
+            $db->table($table)->upsert(['uid' => $uid, 'name' => $name]);
+            $db->table($table)->upsert(['uid' => $uid . '-other', 'name' => 'Unrelated Atlas label']);
+            $id = $db->table($table)->select('id')->where('uid', $uid)->get()->getRowArray()['id'];
+
+            $list = $this->get($path . '?' . http_build_query(['q' => $name]));
+            $list->assertStatus(200);
+            $list->assertSee($title . 's');
+            $list->assertSee($uid);
+            $list->assertDontSee('Unrelated Atlas label');
+            $document = new \DOMDocument();
+            $document->loadHTML($list->response()->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xpath = new \DOMXPath($document);
+            $listUrl = site_url($path);
+            $detailsUrl = site_url($path . '/' . $id);
+            $this->assertSame(1, $xpath->query("//a[contains(@class, 'dropdown-item') and @href='{$listUrl}']")->length);
+            $this->assertSame(1, $xpath->query("//a[@href='{$detailsUrl}']")->length);
+
+            $details = $this->get($path . '/' . $id);
+            $details->assertStatus(200);
+            $details->assertSee($title . ' details');
+            $details->assertSee($uid);
+            $details->assertSee($name);
+            $document->loadHTML($details->response()->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xpath = new \DOMXPath($document);
+            $this->assertSame(0, $xpath->query("//form[@action='{$detailsUrl}']")->length);
+        }
     }
 
     /**

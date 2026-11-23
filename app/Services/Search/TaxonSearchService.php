@@ -7,6 +7,7 @@ use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Database\RawSql;
 use Config\TaxonSearch;
 use RuntimeException;
+use App\Services\NbnAttribution;
 use App\Services\TaxonAttributeService;
 use App\Services\TaxonDesignationService;
 
@@ -167,9 +168,16 @@ final class TaxonSearchService
      * @param bool $taxa Whether to return taxa rather than occurrences.
      * @param list<int|string>|null $candidateIds Optional bounded export candidate IDs.
      * @param bool $idsOnly Select matching IDs without unnecessary display joins.
+     * @param bool $includeAttribution Join Atlas lookups for callers that display attribution.
      * @return BaseBuilder Query usable for counting, pagination or future batch output.
      */
-    public function query(SearchCriteria $criteria, bool $taxa, ?array $candidateIds = null, bool $idsOnly = false): BaseBuilder
+    public function query(
+        SearchCriteria $criteria,
+        bool $taxa,
+        ?array $candidateIds = null,
+        bool $idsOnly = false,
+        bool $includeAttribution = false,
+    ): BaseBuilder
     {
         $builder = $taxa ? $this->db->table('taxa t') : $this->db->table('occurrences o');
         $lookupOnly = false;
@@ -191,6 +199,10 @@ final class TaxonSearchService
                 $builder->join('taxa t', 't.id = o.taxon_id AND t.deleted_at IS NULL');
             }
             $builder->where('o.deleted_at', null);
+            if ($includeAttribution
+                || array_intersect(array_column($criteria->conditions, 'field'), array_keys(NbnAttribution::LABELS)) !== []) {
+                NbnAttribution::join($builder);
+            }
             if (! $idsOnly || $criteria->value('q') !== '') {
                 $builder->join('taxon_names recorded', 'recorded.id = o.taxon_name_id AND recorded.deleted_at IS NULL', 'left')
                     ->join('data_sources ds', 'ds.id = o.data_source_id', 'left');
@@ -811,7 +823,8 @@ final class TaxonSearchService
                         $this->applyValue($names, 'rn.name', $row, $field);
                         $builder->where('EXISTS (' . $names->getCompiledSelect(false) . ')', null, false);
                     } else {
-                        $this->applyValue($builder, 'o.' . $field['column'], $row, $field);
+                        $column = NbnAttribution::FIELDS[$row['field']] ?? 'o.' . $field['column'];
+                        $this->applyValue($builder, $column, $row, $field);
                     }
                 }
             } elseif (! empty($field['legacy'])) {

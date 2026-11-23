@@ -107,6 +107,8 @@ The menu hierarchy is:
 - Lookups
   - Data sources
   - Geographic regions
+  - NBN Data Providers
+  - NBN Data Resources
   - Recording schemes
 - Taxonomy
   - Taxon groups
@@ -635,12 +637,21 @@ List page:
 - Columns: id, unique_key, taxon_id, taxon_name_id, from_date, to_date,
   grid_ref, data_source_id, blocked, actions.
 - Filters: data_source, date range, blocked, taxon_id.
+- In **Advanced**, filter by Atlas **Data provider UID**, **Data provider name**,
+  **Data resource UID** or **Data resource name**.
 - Default sort: from_date desc, id desc.
 
 Detail/edit page:
 
-- Read-only: source identity and biological identity fields.
+- Read-only: source and biological identity fields, plus Atlas provider and resource UIDs and
+  names. Missing attribution is shown as blank.
 - Editable: blocked, blocked_reason.
+
+### NBN Data Providers and NBN Data Resources
+
+Admins and managers can open these read-only lookup pages from **Lookups**. Search either list
+by Atlas UID or name, and select **Details** to see the local ID and imported values. The resource
+lookup does not assign a provider; those links are recorded on individual occurrences.
 
 ### Data sources
 

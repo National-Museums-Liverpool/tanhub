@@ -84,6 +84,10 @@ composer install
 - Coverage/log output directory: `build/logs`
 - Composer shortcut: `composer test`
 
+Feature tests share database state within a full run. If a test needs the built-in NBN Atlas
+or iRecord source, use the [baseline seeder](../app/Database/Seeds/DataSourcesSeeder.php)
+instead of creating a row with the same unique title or abbreviation under a different ID.
+
 ## Run the full suite
 
 From the project root:

@@ -142,6 +142,11 @@ Indicia occurrences use one request scope and checkpoint, matching any configure
 pair. NBN uses a separate filtered stream per group. A record returned by more than one stream
 still upserts the same occurrence; geography does not become part of occurrence identity.
 
+Occurrence licences are retained separately for direct Indicia/iRecord data and NBN attribution.
+When the same iRecord occurrence is matched through NBN, a non-null direct Indicia licence is
+published in preference to the NBN licence. If the direct licence is null, the NBN licence is
+used as the fallback. NBN refreshes therefore cannot overwrite an explicit direct licence.
+
 With multiple groups, parent `next_checkpoint` identifies the last attempted group, not a source
 cursor. Child rows hold source cursors or lookup offsets. Run history and summaries identify the
 active group. Existing top-level task names, queue requests and dependency gates are unchanged.

@@ -71,6 +71,7 @@ class OccurrenceImportService
      *                                                        `recorded_by`, `identified_by`,
      *                                                        `identification_verification_status`,
      *                                                        `sex`, `life_stage`, `organism_quantity`,
+     *                                                        `license`,
      *                                                        `occurrence_id`, `data_provider_name`,
      *                                                        `source_name`, `_checkpoint`.
      * @param int                               $dataSourceId Foreign key of the owning `data_sources` row.
@@ -249,6 +250,12 @@ class OccurrenceImportService
                 ];
                 foreach ($rankColumns as $rankColumn) {
                     $row[$rankColumn] = $linkedTaxon[$rankColumn] ?? null;
+                }
+
+                // Keep the direct Indicia/iRecord licence separate from Atlas attribution.
+                // Omitting this field for NBN rows preserves an explicit direct licence.
+                if (! $nbn) {
+                    $row['license'] = $this->nullableText($record['license'] ?? null);
                 }
 
                 if ($nbn && ! $dryRun) {

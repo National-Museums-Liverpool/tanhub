@@ -24,7 +24,8 @@ final class NbnAttribution
         'data_resource_name' => 'nr.name',
     ];
 
-    public const FIELDS = self::PROVIDER_FIELDS + self::RESOURCE_FIELDS + ['license' => 'o.nbn_license'];
+    public const FIELDS = self::PROVIDER_FIELDS + self::RESOURCE_FIELDS
+        + ['license' => '(COALESCE(o.license, o.nbn_license))'];
 
     /**
      * Join the occurrence's independent Atlas resource and provider links.

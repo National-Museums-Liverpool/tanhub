@@ -5,6 +5,7 @@ namespace Tests;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
 use App\Database\Migrations\AddNbnOccurrenceAttribution;
+use App\Database\Migrations\AddOccurrenceLicense;
 
 /**
  * @internal
@@ -14,6 +15,8 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
     use FeatureTestTrait;
 
     private ?AddNbnOccurrenceAttribution $attributionMigration = null;
+
+    private ?AddOccurrenceLicense $licenseMigration = null;
 
     /**
      * Prepare lookup fixtures and independent anonymous route budgets for each test.
@@ -29,6 +32,11 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
             $this->attributionMigration = new AddNbnOccurrenceAttribution();
             $this->attributionMigration->up();
         }
+        if (! db_connect()->fieldExists('license', 'occurrences')) {
+            require_once APPPATH . 'Database/Migrations/2026-12-07-160000_AddOccurrenceLicense.php';
+            $this->licenseMigration = new AddOccurrenceLicense();
+            $this->licenseMigration->up();
+        }
 
         $this->seedLookupData();
     }
@@ -36,6 +44,7 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         $this->attributionMigration?->down();
+        $this->licenseMigration?->down();
         parent::tearDown();
     }
 
@@ -47,7 +56,12 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
         $db->table('nbn_resources')->insert(['uid' => 'dr-api', 'name' => 'API resource']);
         $resourceId = $db->insertID();
         $db->table('occurrences')->where('unique_key', 'NBN:123456789')
-            ->update(['nbn_resource_id' => $resourceId, 'nbn_provider_id' => $providerId, 'nbn_license' => 'CC-BY']);
+            ->update([
+                'nbn_resource_id' => $resourceId,
+                'nbn_provider_id' => $providerId,
+                'nbn_license' => 'CC-BY',
+                'license' => 'CC-BY-DIRECT',
+            ]);
         $db->table('occurrences')->where('unique_key', 'NBN:BLOCKED001')
             ->update(['nbn_provider_id' => $providerId]);
         $first = $db->table('occurrences')->where('unique_key', 'NBN:123456789')->get()->getRowArray();
@@ -60,8 +74,14 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
             $response = $this->get('api/v1/occurrences/NBN:123456789');
             $response->assertStatus(200);
             $item = json_decode($response->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
-            $this->assertSame('CC-BY', $item['license']);
+            $this->assertSame('CC-BY-DIRECT', $item['license']);
             $this->assertSame('dp-api', $item['data_provider_uid']);
+
+            $db->table('occurrences')->where('unique_key', 'NBN:123456789')->update(['license' => null]);
+            $response = $this->get('api/v1/occurrences/NBN:123456789');
+            $response->assertStatus(200);
+            $item = json_decode($response->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('CC-BY', $item['license']);
 
             $response = $this->get('api/v1/occurrences/data-resources?limit=1&include=taxon&taxon__scientific_name[contains]=bombus');
             $response->assertStatus(200);
@@ -85,7 +105,12 @@ final class ApiV1LookupResourcesTest extends CIUnitTestCase
         } finally {
             $db->table('occurrences')->delete(['unique_key' => 'NBN:API-PAIR']);
             $db->table('occurrences')->where('unique_key', 'NBN:123456789')
-                ->update(['nbn_resource_id' => null, 'nbn_provider_id' => null, 'nbn_license' => null]);
+                ->update([
+                    'nbn_resource_id' => null,
+                    'nbn_provider_id' => null,
+                    'nbn_license' => null,
+                    'license' => null,
+                ]);
             $db->table('occurrences')->where('unique_key', 'NBN:BLOCKED001')->update(['nbn_provider_id' => null]);
             $db->table('nbn_resources')->delete(['id' => $resourceId]);
             $db->table('nbn_providers')->delete(['id' => $providerId]);

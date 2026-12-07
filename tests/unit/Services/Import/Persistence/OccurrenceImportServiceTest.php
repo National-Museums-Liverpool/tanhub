@@ -77,6 +77,8 @@ final class OccurrenceImportServiceTest extends CIUnitTestCase
             sex VARCHAR(20) NULL,
             life_stage VARCHAR(20) NULL,
             organism_quantity VARCHAR(20) NULL,
+            license TEXT NULL,
+            nbn_license TEXT NULL,
             latitude DECIMAL(10,7) NULL,
             longitude DECIMAL(10,7) NULL,
             data_source_id INTEGER NOT NULL,
@@ -261,6 +263,68 @@ final class OccurrenceImportServiceTest extends CIUnitTestCase
         $this->assertNotNull($row);
         $this->assertSame('SU1234', (string) $row['grid_ref']);
         $this->assertSame('SU13L', (string) $row['grid_ref_2km']);
+    }
+
+    public function testImportStoresDirectLicenseForMatchingIrecordOccurrence(): void
+    {
+        $this->db->table('occurrences')->insert([
+            'unique_key' => 'IREC:LICENSE-1',
+            'taxon_id' => 1,
+            'taxon_name_id' => 1,
+            'grid_ref' => 'SU1234',
+            'grid_ref_2km' => 'SU13L',
+            'recorded_by' => 'Existing recorder',
+            'identification_verification_status' => 'UN',
+            'license' => null,
+            'data_source_id' => 2,
+        ]);
+
+        $service = new OccurrenceImportService(new OsgbGridReferenceBuilder());
+        $counts = $service->import([[
+            'remote_id' => 'LICENSE-1',
+            'scientific_name_identifier' => 'TVK-1',
+            'given_name_identifier' => 'GIVEN-1',
+            'grid_ref' => 'SU1234',
+            'grid_ref_system' => 'OSGB',
+            'grid_ref_2km' => 'SU13L',
+            'license' => 'CC-BY-4.0',
+        ]], 3, 'IREC');
+
+        $this->assertSame(1, $counts['updated']);
+        $row = $this->db->table('occurrences')->where('unique_key', 'IREC:LICENSE-1')->get()->getRowArray();
+        $this->assertSame('CC-BY-4.0', $row['license']);
+    }
+
+    public function testImportStoresNullDirectLicenseSoNbnLicenseCanFallback(): void
+    {
+        $this->db->table('occurrences')->insert([
+            'unique_key' => 'IREC:LICENSE-2',
+            'taxon_id' => 1,
+            'taxon_name_id' => 1,
+            'grid_ref' => 'SU1234',
+            'grid_ref_2km' => 'SU13L',
+            'recorded_by' => 'Existing recorder',
+            'identification_verification_status' => 'UN',
+            'license' => null,
+            'nbn_license' => 'CC-BY',
+            'data_source_id' => 2,
+        ]);
+
+        $service = new OccurrenceImportService(new OsgbGridReferenceBuilder());
+        $counts = $service->import([[
+            'remote_id' => 'LICENSE-2',
+            'scientific_name_identifier' => 'TVK-1',
+            'given_name_identifier' => 'GIVEN-1',
+            'grid_ref' => 'SU1234',
+            'grid_ref_system' => 'OSGB',
+            'grid_ref_2km' => 'SU13L',
+            'license' => null,
+        ]], 3, 'IREC');
+
+        $this->assertSame(1, $counts['updated']);
+        $row = $this->db->table('occurrences')->where('unique_key', 'IREC:LICENSE-2')->get()->getRowArray();
+        $this->assertNull($row['license']);
+        $this->assertSame('CC-BY', $row['nbn_license']);
     }
 
     /**

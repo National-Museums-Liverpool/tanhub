@@ -42,6 +42,7 @@ class OccurrenceModel extends Model
         'sex',
         'life_stage',
         'organism_quantity',
+        'license',
         'nbn_provider_id',
         'nbn_resource_id',
         'nbn_license',

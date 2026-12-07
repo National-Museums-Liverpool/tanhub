@@ -270,6 +270,7 @@ abbreviation, then a colon, then the unique ID of the record as loaded from the 
 | sex                                | VARCHAR(20)   | YES  |     |                   | Sex of the organism if known                                                                                                        |
 | life_stage                         | VARCHAR(20)   | YES  |     |                   | Life stage of the organism if known                                                                                                 |
 | organism_quantity                  | VARCHAR(20)   | YES  |     |                   | A number or enumeration value for the quantity of organisms                                                                         |
+| license                            | TEXT          | YES  |     |                   | Licence supplied by the direct occurrence source, preferred over Atlas attribution when present                                     |
 | data_source_id                     | BIGINT        | NO   | FK  |                   | ID of the source of the data (iRecord, NBN Atlas etc)                                                                               |
 | latitude                           | DECIMAL(10,7) | YES  |     |                   | Latitude of the occurrence, when supplied                                                                                           |
 | longitude                          | DECIMAL(10,7) | YES  |     |                   | Longitude of the occurrence, when supplied                                                                                          |
@@ -285,10 +286,12 @@ Atlas attribution is independent of `data_source_id`. Three nullable columns are
 | ------ | ---- | --- | ------- |
 | `nbn_resource_id` | BIGINT | Indexed FK | Resource supplied by Atlas (`nbn_resources.id`) |
 | `nbn_provider_id` | BIGINT | Indexed FK | Provider supplied by Atlas (`nbn_providers.id`) |
-| `nbn_license` | TEXT | | Occurrence-level licence supplied by Atlas |
+| `nbn_license` | TEXT | | Occurrence-level licence supplied by Atlas; used as the public licence fallback when `license` is null |
 
 The links are independent: each Atlas update or replay stores the supplied provider, resource,
-and licence, clearing values that were not supplied. iRecord does not write these fields.
+and licence, clearing values that were not supplied. The direct source `license` takes precedence
+in public API and export output when non-null; otherwise `nbn_license` is used. iRecord writes
+only `license`, not the Atlas attribution fields.
 SQLite uses nullable integer FK columns with inline references. MySQL uses unsigned bigint
 links and named FKs.
 Rollback removes the occurrence links and their indexes before dropping the lookups.

@@ -376,6 +376,7 @@ class IndiciaOccurrencesAdapter implements OccurrenceSourceAdapterInterface
             'recorded_by' => $this->valueFromPath($record, 'event.recorded_by') ?? null,
             'identified_by' => $this->valueFromPath($record, 'identification.identified_by') ?? null,
             'identification_verification_status' => $this->valueFromPath($record, 'identification.verification_status'),
+            'license' => $this->valueFromPath($record, 'metadata.licence_code') ?? null,
             'sex' => $this->valueFromPath($record, 'occurrence.sex') ?? null,
             'life_stage' => $this->valueFromPath($record, 'occurrence.life_stage') ?? null,
             'organism_quantity' => $this->valueFromPath($record, 'occurrence.organism_quantity')

@@ -141,7 +141,7 @@ final class IndiciaOccurrencesAdapterTest extends CIUnitTestCase
             'records' => [[
                 '_id' => 'remote-1',
                 'id' => 12345,
-                'metadata' => ['tracking' => 'track-1'],
+                'metadata' => ['tracking' => 'track-1', 'licence_code' => 'CC-BY-4.0'],
                 'taxon' => ['accepted_taxon_id' => 'TVK-1', 'taxon_id' => 'GIVEN-1'],
                 'location' => [
                     'output_sref' => 'SU1234',
@@ -186,6 +186,7 @@ final class IndiciaOccurrencesAdapterTest extends CIUnitTestCase
         $this->assertSame('track-1', $page->nextCheckpoint);
         $this->assertSame('12345', $page->records[0]['remote_id']);
         $this->assertSame('TVK-1', $page->records[0]['scientific_name_identifier']);
+        $this->assertSame('CC-BY-4.0', $page->records[0]['license']);
     }
 
     /**
